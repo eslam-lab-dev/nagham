@@ -1,19 +1,16 @@
-// sw.js — SHO-fy service worker: offline app shell, network-first for API.
+// sw.js — SHO-fy service worker: offline app shell, cache-first for same-origin assets.
 
-const VERSION = 'nagham-v12';
+const VERSION = 'nagham-v13';
 const SHELL = [
   './',
   './index.html',
   './styles.css',
   './styles-extra.css',
   './styles-v2.css',
+  './js/ui-extra.css',
   './app.js',
   './js/core.js',
   './js/catalog.js',
-  './js/audius.js',
-  './js/itunes.js',
-  './js/radio.js',
-  './js/archive.js',
   './js/store.js',
   './js/player.js',
   './js/soundcloud.js',
@@ -21,6 +18,7 @@ const SHELL = [
   './js/youtube.js',
   './js/youtube-search.js',
   './js/youtube-stream.js',
+  './js/artists.js',
   './js/icons.js',
   './manifest.webmanifest',
   './icons/favicon.ico',
@@ -54,8 +52,6 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
-  // Cross-origin requests (Audius API + streams, SoundCloud widget) go straight to the network.
-  // They are network-first by definition and never cached here.
   if (url.origin !== self.location.origin) return;
 
   if (req.mode === 'navigate') {
@@ -66,9 +62,7 @@ self.addEventListener('fetch', (event) => {
           caches.open(VERSION).then((cache) => cache.put('./index.html', copy));
           return res;
         })
-        .catch(() =>
-          caches.match('./index.html').then((cached) => cached || caches.match('./')),
-        ),
+        .catch(() => caches.match('./index.html').then((cached) => cached || caches.match('./'))),
     );
     return;
   }
