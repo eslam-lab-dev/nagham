@@ -1,6 +1,6 @@
 // sw.js — SHO-fy service worker: offline app shell, cache-first for same-origin assets.
 
-const VERSION = 'nagham-v16';
+const VERSION = 'nagham-v17';
 const SHELL = [
   './',
   './index.html',
@@ -8,13 +8,12 @@ const SHELL = [
   './styles-extra.css',
   './styles-v2.css',
   './js/ui-extra.css',
+  './js/ui-bg.css',
   './app.js',
   './js/core.js',
   './js/catalog.js',
   './js/store.js',
   './js/player.js',
-  './js/soundcloud.js',
-  './js/soundcloud-api.js',
   './js/youtube.js',
   './js/youtube-search.js',
   './js/youtube-stream.js',

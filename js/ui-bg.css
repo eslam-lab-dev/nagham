@@ -1,0 +1,11 @@
+/* ui-bg.css — background playback + drag-to-close sheet */
+.np.dragging { transition: none; }
+.np.dragging .np-inner { transition: none; }
+.np-grab { position:absolute; top:calc(var(--safe-t) + 4px); left:0; right:0; height:34px; z-index:6; display:flex; align-items:center; justify-content:center; touch-action:none; cursor:grab; -webkit-user-select:none; user-select:none; }
+.np-grab span { width:46px; height:5px; border-radius:999px; background:rgba(255,255,255,.42); box-shadow:0 1px 6px rgba(0,0,0,.35); }
+.np-inner { transform-origin: top center; transition: transform .32s cubic-bezier(.22,.9,.3,1), opacity .32s ease; touch-action: pan-y; padding-top: calc(var(--safe-t) + 42px) !important; }
+.np-top { touch-action: none; }
+.np-label { touch-action: none; }
+.np-bottom { flex-wrap: wrap; }
+.np-pill-close { background: rgba(255,255,255,.16); border-color: rgba(255,255,255,.24); }
+.engine-el { position: fixed; left: -10px; bottom: -10px; width: 2px; height: 2px; opacity: .01; pointer-events: none; z-index: -1; }

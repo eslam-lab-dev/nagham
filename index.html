@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>SHO-fy — مشغل موسيقى</title>
-  <meta name="description" content="SHO-fy — مشغل موسيقى سريع بتصميم زجاجي عصري. بحث واحد لكل حاجة: أغاني عربية وراديو وساوند كلاود ويوتيوب، شغّل من غير تحميل.">
+  <meta name="description" content="SHO-fy — مشغل موسيقى سريع بتصميم زجاجي عصري. بحث واحد لكل حاجة: أغاني عربية على يوتيوب (صوت بس) وقرآن وأناشيد وخطب، شغّل من غير تحميل.">
   <meta name="theme-color" content="#08060f">
   <meta name="color-scheme" content="dark">
   <meta name="mobile-web-app-capable" content="yes">
@@ -19,6 +19,8 @@
   <link rel="stylesheet" href="./styles.css">
   <link rel="stylesheet" href="./styles-extra.css">
   <link rel="stylesheet" href="./styles-v2.css">
+  <script>try{if(navigator.audioSession)navigator.audioSession.type='playback';}catch(e){}document.addEventListener('touchstart',function(){try{if(navigator.audioSession)navigator.audioSession.type='playback';}catch(e){}},{passive:true});</script>
+  <link rel="stylesheet" href="./js/ui-bg.css">
 </head>
 <body>
   <div class="aurora" aria-hidden="true"><i class="a1"></i><i class="a2"></i><i class="a3"></i></div>
@@ -42,16 +44,16 @@
         <div class="search-wrap">
           <div class="search-box glass-field">
             <span class="search-ic" aria-hidden="true"><span data-icon="search"></span></span>
-            <input id="searchInput" type="search" inputmode="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ابحث في كل حاجة: أغاني، ساوند كلاود، يوتيوب…" aria-label="بحث في SHO-fy">
+            <input id="searchInput" type="search" inputmode="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ابحث في يوتيوب: أغاني، قرآن، أناشيد…" aria-label="بحث في SHO-fy">
             <button id="searchClear" class="search-clear" type="button" data-action="clear-search" aria-label="مسح البحث" hidden><span data-icon="close"></span></button>
           </div>
           <div class="search-tools">
-            <button class="link-chip" type="button" data-action="toggle-link"><span data-icon="link"></span> شغّل برابط يوتيوب أو ساوند كلاود</button>
+            <button class="link-chip" type="button" data-action="toggle-link"><span data-icon="link"></span> شغّل برابط يوتيوب</button>
           </div>
           <p class="data-note">يوتيوب يشتغل صوت بس: من غير فيديو ولا إعلانات، وبأقل استهلاك للباقة</p>
         </div>
         <form id="linkForm" class="glass-field" autocomplete="off" hidden>
-          <input id="linkInput" type="url" inputmode="url" enterkeyhint="go" placeholder="https://youtube.com/watch?v=… أو https://soundcloud.com/…" aria-label="رابط يوتيوب أو ساوند كلاود" spellcheck="false">
+          <input id="linkInput" type="url" inputmode="url" enterkeyhint="go" placeholder="https://youtube.com/watch?v=…" aria-label="رابط يوتيوب" spellcheck="false">
           <button class="btn-primary" type="submit">تشغيل</button>
         </form>
         <p id="linkError" class="sc-error" role="alert" hidden></p>
@@ -81,25 +83,6 @@
       <p class="sc-hint" id="ytHint"></p>
     </div>
 
-    <div id="scPanel" class="play-panel glass-panel" hidden>
-      <div class="pp-head">
-        <div class="sc-meta-thumb" id="scThumb"></div>
-        <div class="sc-meta-text">
-          <div class="sc-meta-title" id="scTitle">—</div>
-          <div class="sc-meta-author" id="scAuthor"></div>
-        </div>
-        <button class="icon-btn glass-btn" id="scToggle" type="button" data-action="sc-toggle" aria-label="تشغيل / إيقاف ساوند كلاود"><span data-icon="play"></span></button>
-        <button class="icon-btn glass-btn" type="button" data-action="close-sc-panel" aria-label="إغلاق مشغل ساوند كلاود"><span data-icon="close"></span></button>
-      </div>
-      <div class="sc-frame-wrap">
-        <iframe id="scFrame" title="مشغل ساوند كلاود" loading="lazy" allow="autoplay; encrypted-media; fullscreen" scrolling="no" frameborder="0" height="166"></iframe>
-      </div>
-      <div class="pp-foot">
-        <a id="scOpen" class="btn-glass sc-open" href="#" target="_blank" rel="noopener" hidden>افتح على ساوند كلاود</a>
-      </div>
-      <p class="sc-hint" id="scHint"></p>
-    </div>
-
     <div id="miniPlayer" class="mini glass-bar" hidden>
       <div class="mini-progress" aria-hidden="true"><span id="miniProgress"></span></div>
       <div class="mini-row">
@@ -123,6 +106,7 @@
 
     <div id="nowPlaying" class="np" role="dialog" aria-modal="true" aria-label="يعزف الآن" hidden>
       <div class="np-bg" id="npBg" aria-hidden="true"></div>
+      <div class="np-grab" id="npGrab" aria-label="اسحب لأسفل للإغلاق"><span></span></div>
       <div class="np-inner">
         <div class="np-top">
           <button class="icon-btn glass-btn" type="button" data-action="close-player" aria-label="إغلاق المشغل"><span data-icon="chevronDown"></span></button>
@@ -153,6 +137,7 @@
         <div class="np-bottom">
           <button class="np-pill" type="button" data-action="open-add"><span data-icon="listPlus"></span> إضافة لقائمة</button>
           <button class="np-pill" type="button" data-action="copy-link"><span data-icon="link"></span> رابط الأغنية</button>
+          <button class="np-pill np-pill-close" type="button" data-action="close-player"><span data-icon="close"></span> إغلاق</button>
         </div>
       </div>
     </div>
@@ -168,10 +153,12 @@
       </div>
     </div>
 
+    <div id="artistOnboard" class="onboard" hidden></div>
+
     <div id="toast" class="toast glass-bar" role="status" aria-live="polite" hidden></div>
   </div>
 
-  <video id="audio" class="engine-el" preload="metadata" playsinline webkit-playsinline x5-playsinline aria-hidden="true" tabindex="-1"></video>
+  <audio id="audio" class="engine-el" preload="metadata" playsinline webkit-playsinline x5-playsinline aria-hidden="true" tabindex="-1"></audio>
 
   <script type="module" src="./app.js"></script>
 </body>
