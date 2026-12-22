@@ -212,9 +212,18 @@
 .seg-btn.is-on {
   opacity: 1;
   background: linear-gradient(135deg, rgba(168, 85, 247, 0.55), rgba(236, 72, 153, 0.5));
-  box-shadow: 6px 18px 28px rgba(168, 85, 247, 0.28);
+  box-shadow: 0 6px 18px rgba(168, 85, 247, 0.28);
 }
 
 .seg-btn:active {
   transform: scale(0.97);
+}
+
+/* Data-saving note (YouTube plays audio only) */
+.data-note {
+  margin: 6px 0 0;
+  text-align: center;
+  font-size: 11px;
+  line-height: 1.5;
+  opacity: 0.6;
 }
