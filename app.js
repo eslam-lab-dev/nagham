@@ -19,6 +19,7 @@ import { store } from './js/store.js';
 import { Player } from './js/player.js';
 import { SoundCloudWidgetController, fetchSoundCloudMeta } from './js/soundcloud.js';
 import { YouTubePlayerController } from './js/youtube.js';
+import * as youtubeSearch from './js/youtube-search.js';
 import { icons } from './js/icons.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -86,6 +87,7 @@ const state = {
   sc: { status: 'idle' },
   scSearch: { query: '', results: [], status: 'idle' },
   yt: { status: 'idle' },
+  ytSearch: { query: '', results: [], status: 'idle' },
   seeking: false,
   toastTimer: null,
 };
@@ -105,6 +107,7 @@ let homePromise = null;
 let searchSeq = 0;
 let debouncer = null;
 let scDebouncer = null;
+let ytDebouncer = null;
 
 /* ---------- helpers ---------- */
 
@@ -522,7 +525,8 @@ function renderSearchResults() {
       !(r.albums || []).length &&
       !(r.users || []).length &&
       !(r.radio || []).length &&
-      !(r.archive || []).length);
+      !(r.archive || []).length &&
+      !(r.youtube || []).length);
   if (empty) {
     const q = r ? r.query : state.search.query;
     body.innerHTML = `<div class="state-card glass-panel"><div class="empty-ic">${icons.search}</div><h3>مفيش نتايج لـ «${esc(q)}»</h3><p>جرّب كلمة تانية أو اسم فنان</p></div>`;
@@ -532,6 +536,11 @@ function renderSearchResults() {
   if (r.tracks.length) {
     const key = registerList(r.tracks, 'search-tracks');
     parts.push(`<section class="results-block"><div class="section-head"><h2>أغاني</h2><span class="section-sub">${r.tracks.length} نتيجة</span></div>${trackListHtml(r.tracks, key)}</section>`);
+  }
+  const ytItems = r.youtube || [];
+  if (ytItems.length) {
+    const key = registerList(ytItems, 'search-youtube');
+    parts.push(`<section class="results-block"><div class="section-head"><h2>يوتيوب</h2><span class="section-sub">${ytItems.length} نتيجة</span></div>${trackListHtml(ytItems, key)}</section>`);
   }
   const albums = r.albums || [];
   const playlists = r.playlists || [];
@@ -578,7 +587,8 @@ async function runSearch(query) {
     itunes.searchAlbums(q, 8),
     radio.searchStations(q, { limit: 10 }),
     archive.searchItems(q, 10),
-    soundcloudApi.searchSoundCloud(q, 12),
+    soundcloudApi.searchSoundCloud(q, 12, { timeoutMs: 4500, backoffMs: 120 }),
+    youtubeSearch.searchYouTube(q, 12, { deadlineMs: 7000 }),
   ]);
   if (seq !== searchSeq || state.search.query !== q) return;
   const val = (i) => (settled[i].status === 'fulfilled' ? settled[i].value : []);
@@ -599,6 +609,7 @@ async function runSearch(query) {
     albums: val(4),
     radio: val(5),
     archive: val(6),
+    youtube: val(8),
   };
   renderSearchResults();
 }
@@ -1013,12 +1024,7 @@ function closePage() {
 
 function switchTab(tab, { push = true } = {}) {
   if (!TABS.includes(tab)) tab = 'home';
-  if (tab !== 'soundcloud' && scController && state.sc.status === 'playing') {
-    scController.pause();
-  }
-  if (tab !== 'youtube' && ytController && state.yt.status === 'playing') {
-    ytController.pause();
-  }
+  // Switching tabs never stops playback: browsing keeps the music going.
   state.page = null;
   state.tab = tab;
   hideAllViews();
@@ -1365,7 +1371,7 @@ function renderScSearchError() {
   body.innerHTML = `<div class="state-card glass-panel">
     <div class="empty-ic">${icons.retry}</div>
     <h3>تعذّر البحث في ساوند كلاود دلوقتي</h3>
-    <p>السيرفر الوسيط مش راضي يرد، جرّب تاني أو الصق رابط مباشر</p>
+    <p>جرّبنا أكتر من طريقة ومفيش واحدة ردّت. اضغط حاول تاني أو الصق رابط مباشر</p>
     <button class="btn-primary" type="button" data-action="sc-retry">${icons.retry} حاول تاني</button>
   </div>`;
 }
@@ -1393,18 +1399,26 @@ async function runScSearch(q) {
   }
   state.scSearch.status = 'loading';
   renderScSearchLoading();
-  try {
-    const res = await soundcloudApi.searchSoundCloud(query, 20);
-    if (state.scSearch.query !== query) return;
-    state.scSearch.results = res;
-    state.scSearch.status = 'ready';
-    if (state.scSearch.query) store.addRecentSearch(query);
-    renderScSearchResults();
-  } catch {
-    if (state.scSearch.query !== query) return;
-    state.scSearch.status = 'error';
-    renderScSearchError();
+  
+  let lastErr = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await soundcloudApi.searchSoundCloud(query, 20, attempt ? { retryDelayMs: 0 } : {});
+      if (state.scSearch.query !== query) return;
+      state.scSearch.results = res;
+      state.scSearch.status = 'ready';
+      if (state.scSearch.query) store.addRecentSearch(query);
+      renderScSearchResults();
+      return;
+    } catch (err) {
+      lastErr = err;
+      if (state.scSearch.query !== query) return;
+      if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 700));
+    }
   }
+  if (state.scSearch.query !== query) return;
+  state.scSearch.status = 'error';
+  renderScSearchError();
 }
 
 function openSettingsSheet() {
@@ -1529,6 +1543,105 @@ function initSoundCloud() {
 
 /* ---------- youtube ---------- */
 
+function renderYtSearchIdle() {
+  const body = $('#ytSearchBody');
+  if (!body) return;
+  const chips = ['عمرو دياب', 'تامر حسني', 'مهرجانات', 'أم كلثوم', 'محمد منير', 'شيرين'];
+  body.innerHTML = `<div class="chips sc-chips">${chips.map((q) => `<button class="chip" type="button" data-action="yt-term" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
+    <p class="sc-search-hint">بحث مباشر في يوتيوب · النتايج بتشغّل جوه مشغل يوتيوب الرسمي</p>`;
+}
+
+function renderYtSearchLoading() {
+  const body = $('#ytSearchBody');
+  if (!body) return;
+  body.innerHTML = `<div class="section-head"><h2>بيدوّر في يوتيوب…</h2></div>${trackSkeletons(4)}`;
+}
+
+function renderYtSearchError() {
+  const body = $('#ytSearchBody');
+  if (!body) return;
+  body.innerHTML = `<div class="state-card glass-panel">
+    <div class="empty-ic">${icons.retry}</div>
+    <h3>تعذّر البحث في يوتيوب دلوقتي</h3>
+    <p>جرّبنا أكتر من مصدر ومفيش واحد ردّ. اضغط حاول تاني أو الصق رابط مباشر</p>
+    <button class="btn-primary" type="button" data-action="yt-retry">${icons.retry} حاول تاني</button>
+  </div>`;
+}
+
+function renderYtSearchResults() {
+  const body = $('#ytSearchBody');
+  if (!body) return;
+  const res = state.ytSearch.results || [];
+  if (!res.length) {
+    body.innerHTML = `<div class="state-card glass-panel"><div class="empty-ic">${icons.search}</div><h3>مفيش نتايج لـ «${esc(state.ytSearch.query)}»</h3><p>جرّب كلمة تانية أو اسم فنان</p></div>`;
+    return;
+  }
+  const key = registerList(res, 'yt-search');
+  body.innerHTML = `<div class="section-head"><h2>نتايج يوتيوب</h2><span class="section-sub">${res.length} فيديو</span></div>${trackListHtml(res, key)}`;
+}
+
+async function runYtSearch(q) {
+  const query = String(q || '').trim();
+  state.ytSearch.query = query;
+  if (!query) {
+    state.ytSearch.results = [];
+    state.ytSearch.status = 'idle';
+    renderYtSearchIdle();
+    return;
+  }
+  state.ytSearch.status = 'loading';
+  renderYtSearchLoading();
+  try {
+    const res = await youtubeSearch.searchYouTube(query, 16);
+    if (state.ytSearch.query !== query) return;
+    state.ytSearch.results = res;
+    state.ytSearch.status = 'ready';
+    store.addRecentSearch(query);
+    renderYtSearchResults();
+  } catch {
+    if (state.ytSearch.query !== query) return;
+    state.ytSearch.status = 'error';
+    renderYtSearchError();
+  }
+}
+
+function showYouTubePlayer({ url, title, author, thumb }) {
+  const resultEl = $('#ytResult');
+  if (resultEl) resultEl.hidden = false;
+  const ytThumb = $('#ytThumb');
+  if (ytThumb) {
+    const src = safeUrl(thumb);
+    ytThumb.innerHTML = src
+      ? `<img src="${esc(src)}" alt="" decoding="async">`
+      : `<div class="art art-ph">${icons.youtube}</div>`;
+  }
+  const titleEl = $('#ytTitle');
+  if (titleEl) titleEl.textContent = title || 'فيديو يوتيوب';
+  const authorEl = $('#ytAuthor');
+  if (authorEl) authorEl.textContent = author || '';
+  const open = $('#ytOpen');
+  if (open) {
+    open.href = url;
+    open.hidden = false;
+  }
+  const hint = $('#ytHint');
+  if (hint) hint.textContent = 'جاري تجهيز المشغل…';
+}
+
+function playYouTubeTrack(track) {
+  if (!track || !track.youtube || !track.youtube.videoId) return;
+  const url = `https://www.youtube.com/watch?v=${track.youtube.videoId}`;
+  switchTab('youtube', { push: false });
+  const input = $('#ytInput');
+  if (input) input.value = url;
+  const errEl = $('#ytError');
+  if (errEl) errEl.hidden = true;
+  showYouTubePlayer({ url, title: track.title, author: track.artist, thumb: artworkUrl(track.artwork, '480x480') });
+  if (player && player.playing) player.pause();
+  if (scController && state.sc.status === 'playing') scController.pause();
+  if (ytController) ytController.mount(url, { autoplay: true });
+}
+
 function initYouTube() {
   const mountEl = $('#ytMount');
   const form = $('#ytForm');
@@ -1573,19 +1686,44 @@ function initYouTube() {
       return;
     }
     errEl.hidden = true;
-    $('#ytResult').hidden = false;
-    const ytThumb = $('#ytThumb');
-    if (ytThumb) ytThumb.innerHTML = `<div class="art art-ph">${icons.youtube}</div>`;
-    $('#ytTitle').textContent = parsed.kind === 'playlist' ? 'قائمة يوتيوب' : 'فيديو يوتيوب';
-    $('#ytAuthor').textContent = parsed.videoId && parsed.listId ? 'فيديو داخل قائمة' : parsed.kind === 'playlist' ? 'قائمة تشغيل' : 'فيديو';
-    const open = $('#ytOpen');
-    if (open) {
-      open.href = parsed.watchUrl;
-      open.hidden = false;
-    }
-    $('#ytHint').textContent = 'جاري تجهيز المشغل…';
+    showYouTubePlayer({
+      url: parsed.watchUrl,
+      title: parsed.kind === 'playlist' ? 'قائمة يوتيوب' : 'فيديو يوتيوب',
+      author: parsed.videoId && parsed.listId ? 'فيديو داخل قائمة' : parsed.kind === 'playlist' ? 'قائمة تشغيل' : 'فيديو',
+      thumb: '',
+    });
     ytController.mount(url);
   });
+
+  const searchInput = $('#ytSearchInput');
+  const searchClear = $('#ytSearchClear');
+  if (searchInput) {
+    ytDebouncer = new Debouncer(450);
+    searchInput.addEventListener('input', () => {
+      const val = searchInput.value;
+      if (searchClear) searchClear.hidden = !val;
+      state.ytSearch.query = val.trim();
+      if (!val.trim()) {
+        ytDebouncer.cancel();
+        state.ytSearch.results = [];
+        renderYtSearchIdle();
+        return;
+      }
+      ytDebouncer.schedule(() => runYtSearch(val));
+    });
+    searchInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        const q = searchInput.value.trim();
+        if (q) {
+          ytDebouncer.cancel();
+          runYtSearch(q);
+        }
+        searchInput.blur();
+      }
+    });
+  }
+  renderYtSearchIdle();
 }
 
 /* ---------- global actions ---------- */
@@ -1604,6 +1742,10 @@ function handleAction(el) {
       const index = Number(el.dataset.index);
       if (!list || !list[index]) return;
       if (state.tab === 'search' && state.search.query) store.addRecentSearch(state.search.query);
+      if (list[index].source === 'youtube') {
+        playYouTubeTrack(list[index]);
+        break;
+      }
       player.playList(list, index);
       break;
     }
@@ -1784,6 +1926,33 @@ function handleAction(el) {
     case 'sc-retry':
       runScSearch(state.scSearch.query);
       break;
+    case 'yt-term': {
+      const q = el.dataset.q || '';
+      const input = $('#ytSearchInput');
+      if (input) input.value = q;
+      const clear = $('#ytSearchClear');
+      if (clear) clear.hidden = false;
+      if (ytDebouncer) ytDebouncer.cancel();
+      runYtSearch(q);
+      break;
+    }
+    case 'yt-retry':
+      runYtSearch(state.ytSearch.query);
+      break;
+    case 'yt-search-clear': {
+      const input = $('#ytSearchInput');
+      if (input) {
+        input.value = '';
+        input.focus();
+      }
+      const clear = $('#ytSearchClear');
+      if (clear) clear.hidden = true;
+      if (ytDebouncer) ytDebouncer.cancel();
+      state.ytSearch.query = '';
+      state.ytSearch.results = [];
+      renderYtSearchIdle();
+      break;
+    }
     case 'sc-clear': {
       const input = $('#scSearchInput');
       if (input) {
