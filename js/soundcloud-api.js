@@ -18,6 +18,12 @@ const CID_KEY = 'nagham:sc_cid';
 let clientIdPromise = null;
 let memoryCid = '';
 
+// Which free CORS relays have been answering lately (higher = healthier).
+const relayHealth = [0, 0, 0, 0, 0, 0, 0, 0];
+// Recent successful searches, so a second search for the same words is instant.
+const searchCache = new Map();
+const SEARCH_CACHE_TTL = 10 * 60 * 1000;
+
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -30,7 +36,19 @@ export const SC_PROXIES = [
   (url) => `https://api.allorigins.win/get?url=${encodeURIComponent(url)}`,
   (url) => `https://api.cors.lol/?url=${encodeURIComponent(url)}`,
   (url) => `https://cors.eu.org/${url}`,
+  (url) => `https://test.cors.workers.dev/?${url}`,
 ];
+
+function orderedRelayIndexes(maxProxies) {
+  return SC_PROXIES.map((_, i) => i)
+    .sort((a, b) => (relayHealth[b] || 0) - (relayHealth[a] || 0) || a - b)
+    .slice(0, Math.max(1, maxProxies));
+}
+
+function markRelay(index, ok) {
+  const next = (relayHealth[index] || 0) + (ok ? 1 : -1);
+  relayHealth[index] = Math.max(-5, Math.min(5, next));
+}
 
 function readCachedCid() {
   try {
@@ -55,6 +73,12 @@ function saveCid(id) {
 export function resetSoundCloudApiState() {
   memoryCid = '';
   clientIdPromise = null;
+  searchCache.clear();
+  for (let i = 0; i < relayHealth.length; i++) relayHealth[i] = 0;
+}
+
+export function relayHealthSnapshot() {
+  return relayHealth.slice();
 }
 
 export async function fetchViaProxy(target, opts = {}) {
@@ -73,7 +97,8 @@ export async function fetchViaProxy(target, opts = {}) {
 
   for (let round = 0; round < Math.max(1, rounds); round++) {
     if (round > 0 && backoffMs > 0) await sleepImpl(backoffMs * round);
-    for (const wrap of SC_PROXIES.slice(0, Math.max(1, maxProxies))) {
+    for (const relayIndex of orderedRelayIndexes(maxProxies)) {
+      const wrap = SC_PROXIES[relayIndex];
       const url = wrap(target);
       let timer = null;
       let controller = null;
@@ -88,6 +113,7 @@ export async function fetchViaProxy(target, opts = {}) {
         if (!res || !res.ok) {
           const status = res ? res.status : 0;
           if (status === 401 || status === 403) authFailed = true;
+          markRelay(relayIndex, false);
           errors.push(`http_${status}`);
           continue;
         }
@@ -101,11 +127,19 @@ export async function fetchViaProxy(target, opts = {}) {
             /* fall through and try raw text */
           }
         }
-        if (as === 'text') return body;
+        if (as === 'text') {
+          markRelay(relayIndex, true);
+          return body;
+        }
         const parsed = JSON.parse(body);
-        if (parsed && typeof parsed === 'object') return parsed;
+        if (parsed && typeof parsed === 'object') {
+          markRelay(relayIndex, true);
+          return parsed;
+        }
+        markRelay(relayIndex, false);
         errors.push('bad_json');
       } catch (err) {
+        markRelay(relayIndex, false);
         if (err && err.name === 'SyntaxError') errors.push('bad_json');
         else errors.push(String((err && err.message) || err));
       } finally {
@@ -181,13 +215,21 @@ async function scGet(baseUrl, opts = {}) {
 export async function searchSoundCloud(query, limit = 20, opts = {}) {
   const q = String(query || '').trim();
   if (!q) return [];
+  if (!opts.force) {
+    const hit = searchCache.get(q);
+    if (hit && Date.now() - hit.at < SEARCH_CACHE_TTL) return hit.tracks.slice(0, limit);
+  }
   const base = soundCloudSearchUrl(q, { clientId: '__', limit });
   let lastErr = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const data = await scGet(base, opts);
       const collection = data && Array.isArray(data.collection) ? data.collection : null;
-      if (collection) return collection.map(normalizeSoundCloudTrack).filter(Boolean).slice(0, limit);
+      if (collection) {
+        const tracks = collection.map(normalizeSoundCloudTrack).filter(Boolean);
+        searchCache.set(q, { at: Date.now(), tracks });
+        return tracks.slice(0, limit);
+      }
       lastErr = new Error('bad_response');
     } catch (err) {
       lastErr = err;
@@ -201,11 +243,39 @@ export async function searchSoundCloud(query, limit = 20, opts = {}) {
   throw lastErr || new Error('soundcloud_search_failed');
 }
 
-// Resolve the signed stream URL for a normalized SoundCloud track.
-export async function resolveSoundCloudUrl(track, quality = 'balanced', opts = {}) {
+// Every transcoding worth trying for this track, best first: progressive MP3 (direct
+// <audio>/<video> playback on every browser incl iOS Safari) before HLS, then the
+// quality-matched pick, then the rest.
+export function soundCloudTranscodingCandidates(track, quality = 'balanced') {
+  const list = track && track.sc && Array.isArray(track.sc.transcodings) ? track.sc.transcodings.slice() : [];
+  if (!list.length) return [];
+  const rank = (t) => {
+    const p = `${t.preset || ''} ${t.mime || ''}`.toLowerCase();
+    if (/aac_256|mp3_256|hq/.test(p)) return 256;
+    if (/aac_160|mp3_160/.test(p)) return 160;
+    if (/abr_sq|aac_128|mp3_128/.test(p)) return 128;
+    if (/aac_96|mp3_96/.test(p)) return 96;
+    if (/aac_64|mp3_64/.test(p)) return 64;
+    return 100;
+  };
+  const progressive = list.filter((t) => t.protocol === 'progressive').sort((a, b) => rank(b) - rank(a));
+  const hls = list.filter((t) => t.protocol !== 'progressive').sort((a, b) => rank(b) - rank(a));
+  const picked = chooseSoundCloudTranscoding(track, quality);
+  const ordered = [];
+  const add = (t) => {
+    if (t && !ordered.some((x) => x.url === t.url)) ordered.push(t);
+  };
+  for (const t of progressive) add(t);
+  add(picked);
+  for (const t of hls) add(t);
+  for (const t of list) add(t);
+  return ordered;
+}
+
+// Resolve the signed stream URL for one transcoding of a normalized SoundCloud track.
+export async function resolveSoundCloudStream(track, transcoding, opts = {}) {
   if (!track || track.source !== 'soundcloud' || !track.sc) throw new Error('not_soundcloud');
-  const transcoding = chooseSoundCloudTranscoding(track, quality);
-  if (!transcoding) throw new Error('no_transcoding');
+  if (!transcoding || !transcoding.url) throw new Error('no_transcoding');
   const base = soundCloudStreamResolveUrl(transcoding.url, {
     clientId: '__',
     authorization: track.sc.authorization,
@@ -214,4 +284,11 @@ export async function resolveSoundCloudUrl(track, quality = 'balanced', opts = {
   const url = data && typeof data.url === 'string' ? data.url : '';
   if (!/^https:\/\//.test(url)) throw new Error('no_stream_url');
   return { url, protocol: transcoding.protocol, preset: transcoding.preset };
+}
+
+// Resolve the signed stream URL for a normalized SoundCloud track.
+export async function resolveSoundCloudUrl(track, quality = 'balanced', opts = {}) {
+  const list = soundCloudTranscodingCandidates(track, quality);
+  if (!list.length) throw new Error('no_transcoding');
+  return resolveSoundCloudStream(track, list[0], opts);
 }
