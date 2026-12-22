@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>نغم — مشغل موسيقى</title>
+  <meta name="description" content="نغم — مشغل موسيقى سريع بتصميم زجاجي عصري. أغاني رائجة وقوائم ومفضلة، شغّل من غير تحميل.">
+  <meta name="theme-color" content="#08060f">
+  <meta name="color-scheme" content="dark">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="نغم">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png">
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="aurora" aria-hidden="true"><i class="a1"></i><i class="a2"></i><i class="a3"></i></div>
+
+  <div id="app" class="app">
+    <header class="topbar" id="topbar">
+      <button class="icon-btn glass-btn" id="backBtn" type="button" data-action="back" aria-label="رجوع" hidden><span data-icon="back"></span></button>
+      <div class="brand" id="brand">
+        <span class="brand-mark" aria-hidden="true"><span data-icon="note"></span></span>
+        <span class="brand-name">نغم</span>
+      </div>
+      <h1 class="topbar-title" id="topbarTitle" hidden></h1>
+      <span class="topbar-spacer" aria-hidden="true"></span>
+    </header>
+
+    <main id="main" class="main">
+      <section id="view-home" class="view" aria-label="الرئيسية"></section>
+
+      <section id="view-search" class="view" aria-label="بحث" hidden>
+        <div class="search-wrap">
+          <div class="search-box glass-field">
+            <span class="search-ic" aria-hidden="true"><span data-icon="search"></span></span>
+            <input id="searchInput" type="search" inputmode="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="فنانين، أغاني، قوائم…" aria-label="بحث في نغم">
+            <button id="searchClear" class="search-clear" type="button" data-action="clear-search" aria-label="مسح البحث" hidden><span data-icon="close"></span></button>
+          </div>
+        </div>
+        <div id="searchBody" class="search-body"></div>
+      </section>
+
+      <section id="view-library" class="view" aria-label="المكتبة" hidden></section>
+
+      <section id="view-soundcloud" class="view" aria-label="ساوند كلاود" hidden>
+        <div class="sc-hero glass-panel">
+          <div class="sc-orb" aria-hidden="true"><span data-icon="cloud"></span></div>
+          <h2>ساوند كلاود</h2>
+          <p>الصق رابط أغنية أو قائمة من SoundCloud وشغّلها هنا عبر المشغل الرسمي المجاني.</p>
+        </div>
+        <form id="scForm" class="sc-form glass-field" autocomplete="off">
+          <input id="scInput" type="url" inputmode="url" enterkeyhint="go" placeholder="https://soundcloud.com/…" aria-label="رابط ساوند كلاود" spellcheck="false">
+          <button class="btn-primary" type="submit">تشغيل</button>
+        </form>
+        <p id="scError" class="sc-error" role="alert" hidden></p>
+        <div id="scResult" class="sc-result" hidden>
+          <div class="sc-meta glass-panel">
+            <div class="sc-meta-thumb" id="scThumb"></div>
+            <div class="sc-meta-text">
+              <div class="sc-meta-title" id="scTitle">—</div>
+              <div class="sc-meta-author" id="scAuthor"></div>
+            </div>
+            <button class="icon-btn glass-btn" id="scToggle" type="button" data-action="sc-toggle" aria-label="تشغيل / إيقاف ساوند كلاود"><span data-icon="play"></span></button>
+          </div>
+          <div class="sc-frame-wrap">
+            <iframe id="scFrame" title="مشغل ساوند كلاود" loading="lazy" allow="autoplay; encrypted-media; fullscreen" scrolling="no" frameborder="0" height="352"></iframe>
+          </div>
+          <p class="sc-hint" id="scHint"></p>
+        </div>
+        <p class="sc-note">البحث العام داخل SoundCloud يحتاج تسجيل API مدفوع، فـ نغم بتشغّل روابط SoundCloud المباشرة عبر المشغل الرسمي المجاني بدون أي مفاتيح.</p>
+      </section>
+
+      <section id="view-page" class="view view-page" aria-label="صفحة" hidden></section>
+    </main>
+
+    <div id="miniPlayer" class="mini glass-bar" hidden>
+      <div class="mini-progress" aria-hidden="true"><span id="miniProgress"></span></div>
+      <div class="mini-row">
+        <button class="mini-info" type="button" data-action="open-player" aria-label="فتح المشغل">
+          <span class="mini-art" id="miniArt"></span>
+          <span class="mini-text">
+            <span class="mini-title" id="miniTitle">—</span>
+            <span class="mini-artist" id="miniArtist"></span>
+          </span>
+        </button>
+        <button class="mini-btn" id="miniPlay" type="button" data-action="toggle-play" aria-label="تشغيل / إيقاف"><span data-icon="play"></span></button>
+        <button class="mini-btn" type="button" data-action="next" aria-label="التالي"><span data-icon="next"></span></button>
+      </div>
+    </div>
+
+    <nav class="tabbar glass-bar" aria-label="التنقل الرئيسي">
+      <button class="tab is-active" type="button" data-action="tab" data-tab="home" aria-label="الرئيسية"><span class="tab-ic" data-icon="home"></span><span class="tab-label">الرئيسية</span></button>
+      <button class="tab" type="button" data-action="tab" data-tab="search" aria-label="بحث"><span class="tab-ic" data-icon="search"></span><span class="tab-label">بحث</span></button>
+      <button class="tab" type="button" data-action="tab" data-tab="library" aria-label="المكتبة"><span class="tab-ic" data-icon="library"></span><span class="tab-label">المكتبة</span></button>
+      <button class="tab" type="button" data-action="tab" data-tab="soundcloud" aria-label="ساوند كلاود"><span class="tab-ic" data-icon="cloud"></span><span class="tab-label">ساوند كلاود</span></button>
+    </nav>
+
+    <div id="nowPlaying" class="np" role="dialog" aria-modal="true" aria-label="يعزف الآن" hidden>
+      <div class="np-bg" id="npBg" aria-hidden="true"></div>
+      <div class="np-inner">
+        <div class="np-top">
+          <button class="icon-btn glass-btn" type="button" data-action="close-player" aria-label="إغلاق المشغل"><span data-icon="chevronDown"></span></button>
+          <div class="np-label"><span>يعزف الآن</span><small>من نغم</small></div>
+          <button class="icon-btn glass-btn" type="button" data-action="share" aria-label="مشاركة الأغنية"><span data-icon="share"></span></button>
+        </div>
+        <div class="np-art-wrap">
+          <div class="np-art" id="npArt"></div>
+        </div>
+        <div class="np-meta">
+          <div class="np-text">
+            <div class="np-title" id="npTitle">—</div>
+            <div class="np-artist" id="npArtist"></div>
+          </div>
+          <button class="np-like" id="npLike" type="button" data-action="like-current" aria-label="إعجاب" aria-pressed="false"><span data-icon="heart"></span></button>
+        </div>
+        <div class="np-scrub">
+          <input id="seek" class="range" type="range" min="0" max="1000" step="1" value="0" aria-label="شريط التقدم">
+          <div class="np-times"><span id="curTime">0:00</span><span id="durTime">0:00</span></div>
+        </div>
+        <div class="np-controls">
+          <button class="np-ctl" id="shuffleBtn" type="button" data-action="shuffle" aria-label="خلط عشوائي" aria-pressed="false"><span data-icon="shuffle"></span></button>
+          <button class="np-ctl" type="button" data-action="prev" aria-label="الأغنية السابقة"><span data-icon="prev"></span></button>
+          <button class="np-play" id="npPlay" type="button" data-action="toggle-play" aria-label="تشغيل / إيقاف"><span data-icon="play"></span></button>
+          <button class="np-ctl" type="button" data-action="next" aria-label="الأغنية التالية"><span data-icon="next"></span></button>
+          <button class="np-ctl np-repeat" id="repeatBtn" type="button" data-action="repeat" aria-label="التكرار" aria-pressed="false"><span data-icon="repeat"></span><em id="repeatOne" hidden>1</em></button>
+        </div>
+        <div class="np-bottom">
+          <button class="np-pill" type="button" data-action="open-add"><span data-icon="listPlus"></span> إضافة لقائمة</button>
+          <button class="np-pill" type="button" data-action="copy-link"><span data-icon="link"></span> رابط الأغنية</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="sheetBackdrop" class="sheet-backdrop" hidden>
+      <div class="sheet glass-panel" role="dialog" aria-modal="true" aria-label="إضافة إلى قائمة">
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <div class="sheet-head">
+          <h3 id="sheetTitle">إضافة إلى قائمة</h3>
+          <button class="icon-btn" type="button" data-action="close-sheet" aria-label="إغلاق"><span data-icon="close"></span></button>
+        </div>
+        <div id="sheetBody" class="sheet-body"></div>
+      </div>
+    </div>
+
+    <div id="toast" class="toast glass-bar" role="status" aria-live="polite" hidden></div>
+  </div>
+
+  <audio id="audio" preload="metadata" playsinline></audio>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
