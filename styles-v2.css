@@ -1,0 +1,182 @@
+/* styles-v2.css — one-search layout: search tools, link form, player panels */
+
+/* Engine element: must stay rendered (not display:none) for iOS Safari playback. */
+.engine-el {
+  position: fixed;
+  left: -10px;
+  bottom: -10px;
+  width: 2px;
+  height: 2px;
+  opacity: 0.01;
+  pointer-events: none;
+  z-index: -1;
+}
+
+/* Search page: one search for everything + compact paste-a-link tool */
+.search-tools {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin: 10px 0 2px;
+}
+
+.link-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.link-chip:active {
+  transform: scale(0.96);
+}
+
+.link-chip svg {
+  width: 15px;
+  height: 15px;
+}
+
+#linkForm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 4px 0;
+  padding: 6px 10px;
+  border-radius: 18px;
+}
+
+#linkForm[hidden] {
+  display: none;
+}
+
+#linkForm input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: 0;
+  outline: none;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+  direction: ltr;
+  text-align: left;
+}
+
+#linkForm .btn-primary {
+  flex: none;
+  padding: 8px 16px;
+  border-radius: 14px;
+}
+
+/* Floating player panels (YouTube iframe / SoundCloud widget), above the mini player */
+.play-panel {
+  position: fixed;
+  left: 10px;
+  right: 10px;
+  bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+  z-index: 70;
+  padding: 12px;
+  border-radius: 24px;
+  max-height: 74vh;
+  overflow: auto;
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.55);
+}
+
+.pp-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.pp-head .sc-meta-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.pp-head .sc-meta-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pp-head .sc-meta-thumb {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.pp-head .sc-meta-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.pp-head .icon-btn {
+  flex: none;
+}
+
+.yt-frame-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #000;
+}
+
+.yt-mount {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.yt-mount iframe,
+.yt-mount .yt-iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.sc-frame-wrap {
+  width: 100%;
+  border-radius: 16px;
+  overflow: hidden;
+  min-height: 166px;
+}
+
+.pp-foot {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 10px;
+  flex-wrap: wrap;
+}
+
+/* Search results: cleaner section rhythm in the single search page */
+.search-body .results-block {
+  margin-top: 14px;
+}
+
+.search-body .results-block:first-child {
+  margin-top: 4px;
+}
+
+/* Three-item tab bar: even spacing */
+.tabbar .tab {
+  flex: 1 1 0;
+}

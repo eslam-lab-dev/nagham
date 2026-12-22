@@ -1,5 +1,8 @@
-// js/youtube.js — YouTube playback via the free, keyless official IFrame Player API.
-// Search lives in js/youtube-search.js (Invidious/Piped public JSON APIs, keyless).
+// js/youtube.js — YouTube playback via the free, keyless official IFrame Player.
+// The iframe is created synchronously inside the tap so iOS Safari starts playback
+// (it blocks async playVideo()/autoplay calls made after the gesture ends). The JS API
+// is preloaded and attached for state changes and error codes; playback itself never
+// waits on it.
 
 import { parseYouTubeUrl } from './catalog.js';
 
@@ -34,21 +37,58 @@ function loadIframeApi() {
   return apiPromise;
 }
 
+// Warm the API up at app start so the first tap already has it loaded.
+export function preloadYouTubeApi() {
+  return loadIframeApi().catch(() => null);
+}
+
+export function youtubeEmbedSrc(parsed, { autoplay = false } = {}) {
+  const origin = typeof window !== 'undefined' && window.location ? window.location.origin : '';
+  const base = parsed.videoId
+    ? `https://www.youtube-nocookie.com/embed/${encodeURIComponent(parsed.videoId)}`
+    : 'https://www.youtube-nocookie.com/embed/videoseries';
+  const params = {
+    autoplay: autoplay ? '1' : '0',
+    playsinline: '1',
+    rel: '0',
+    modestbranding: '1',
+    enablejsapi: '1',
+    origin,
+  };
+  if (!parsed.videoId) params.list = parsed.listId;
+  const u = new URL(base);
+  for (const [k, v] of Object.entries(params)) u.searchParams.set(k, String(v));
+  return u.toString();
+}
+
+export function friendlyYouTubeError(code) {
+  const n = Number(code);
+  if (n === 101 || n === 150) return 'الفيديو ده مش مسموح يتشغّل جوه التطبيق — جرّب النتيجة اللي بعدها';
+  if (n === 100) return 'الفيديو ده مش موجود خلاص — جرّب النتيجة اللي بعدها';
+  if (n === 2) return 'رابط الفيديو مش صالح';
+  if (n === 5) return 'المتصفح مش عارف يشغّل الفيديو ده';
+  return 'تعذّر تشغيل الفيديو، جرّب واحد تاني';
+}
+
 export class YouTubePlayerController {
-  constructor({ mountEl, toggleBtn, onPlay, onState }) {
+  constructor({ mountEl, toggleBtn, onPlay, onState, onError }) {
     this.mountEl = mountEl;
     this.toggleBtn = toggleBtn;
     this.onPlay = onPlay || (() => {});
     this.onState = onState || (() => {});
+    this.onError = onError || (() => {});
     this.player = null;
+    this.iframe = null;
     this.url = '';
     this.videoId = '';
     this.state = 'idle';
     this.token = 0;
     this.autoplay = false;
+    this.errorCode = 0;
   }
 
-  async mount(input, { autoplay = false } = {}) {
+  // Synchronous: the iframe is in the DOM before this returns, still inside the tap.
+  mount(input, { autoplay = false } = {}) {
     const parsed = parseYouTubeUrl(input);
     if (!parsed) {
       this.state = 'error';
@@ -58,88 +98,59 @@ export class YouTubePlayerController {
     this.url = parsed.watchUrl;
     this.videoId = parsed.videoId || '';
     this.autoplay = !!autoplay;
+    this.errorCode = 0;
     this.state = 'loading';
     this.onState('loading');
     this.destroyPlayer();
     const token = ++this.token;
 
-    // A fresh host node for every mount: YT.Player replaces the element it is given.
-    this.mountEl.innerHTML = '<div class="yt-host"></div>';
-    const host = this.mountEl.firstElementChild;
-    let YT;
-    try {
-      YT = await loadIframeApi();
-    } catch {
-      if (token === this.token) {
-        this.state = 'error';
-        this.onState('error');
-      }
-      return false;
-    }
-    if (token !== this.token) return false;
+    this.mountEl.innerHTML = '';
+    const iframe = document.createElement('iframe');
+    iframe.className = 'yt-iframe';
+    iframe.title = 'مشغل يوتيوب';
+    iframe.setAttribute('allow', 'autoplay; encrypted-media; picture-in-picture; fullscreen');
+    iframe.setAttribute('allowfullscreen', '');
+    iframe.setAttribute('frameborder', '0');
+    iframe.src = youtubeEmbedSrc(parsed, { autoplay: this.autoplay });
+    this.mountEl.appendChild(iframe);
+    this.iframe = iframe;
 
-    const playerVars = {
-      playsinline: 1,
-      rel: 0,
-      modestbranding: 1,
-      controls: 1,
-      enablejsapi: 1,
-      autoplay: this.autoplay ? 1 : 0,
-      origin: window.location.origin,
-    };
-    const options = {
-      width: '100%',
-      height: '100%',
-      host: 'https://www.youtube-nocookie.com',
-      playerVars,
-      events: {
-        onReady: () => {
-          if (token !== this.token) return;
-          if (this.state === 'loading') {
-            this.state = 'ready';
-            this.onState('ready');
-          }
-          // Autoplay needs a user gesture on iOS; the tap that opened this track counts.
-          if (this.autoplay && this.player && typeof this.player.playVideo === 'function') {
-            try {
-              this.player.playVideo();
-            } catch {
-              /* noop */
-            }
-          }
-        },
-        onStateChange: (e) => {
-          if (token !== this.token) return;
-          const S = (window.YT && window.YT.PlayerState) || {};
-          if (e.data === (S.PLAYING ?? 1)) {
-            this.state = 'playing';
-            this.onPlay();
-            this.onState('playing');
-          } else if (e.data === (S.PAUSED ?? 2) || e.data === (S.ENDED ?? 0)) {
-            this.state = 'paused';
-            this.onState('paused');
-          } else if (e.data === (S.BUFFERING ?? 3)) {
-            this.onState('loading');
-          }
-        },
-        onError: () => {
-          if (token !== this.token) return;
-          this.state = 'error';
-          this.onState('error');
-        },
-      },
-    };
-    if (parsed.videoId) options.videoId = parsed.videoId;
-    else options.playerVars = { ...playerVars, list: parsed.listId, listType: 'playlist' };
-
-    try {
-      this.player = new YT.Player(host, options);
-      return true;
-    } catch {
-      this.state = 'error';
-      this.onState('error');
-      return false;
-    }
+    // Attach the official API in the background for state + error codes.
+    loadIframeApi()
+      .then((YT) => {
+        if (token !== this.token || !YT || !YT.Player || !this.iframe) return;
+        try {
+          this.player = new YT.Player(this.iframe, {
+            events: {
+              onStateChange: (e) => {
+                if (token !== this.token) return;
+                const S = (window.YT && window.YT.PlayerState) || {};
+                if (e.data === (S.PLAYING ?? 1)) {
+                  this.state = 'playing';
+                  this.onPlay();
+                  this.onState('playing');
+                } else if (e.data === (S.PAUSED ?? 2) || e.data === (S.ENDED ?? 0)) {
+                  this.state = 'paused';
+                  this.onState('paused');
+                } else if (e.data === (S.BUFFERING ?? 3)) {
+                  this.onState('loading');
+                }
+              },
+              onError: (e) => {
+                if (token !== this.token) return;
+                this.errorCode = Number(e && e.data) || 0;
+                this.state = 'error';
+                this.onError(this.errorCode);
+                this.onState('error');
+              },
+            },
+          });
+        } catch {
+          /* postMessage controls still work without the API object */
+        }
+      })
+      .catch(() => {});
+    return true;
   }
 
   destroyPlayer() {
@@ -151,36 +162,54 @@ export class YouTubePlayerController {
       }
       this.player = null;
     }
+    this.iframe = null;
+    if (this.mountEl) this.mountEl.innerHTML = '';
+  }
+
+  _post(func) {
+    if (!this.iframe || !this.iframe.contentWindow) return false;
+    try {
+      this.iframe.contentWindow.postMessage(JSON.stringify({ event: 'command', func, args: [] }), '*');
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   play() {
-    if (!this.player) return false;
-    try {
-      this.player.playVideo();
-      return true;
-    } catch {
-      return false;
+    if (this.player) {
+      try {
+        this.player.playVideo();
+        return true;
+      } catch {
+        /* fall through to postMessage */
+      }
     }
+    return this._post('playVideo');
   }
 
   toggle() {
-    if (!this.player) return false;
-    try {
-      const st = typeof this.player.getPlayerState === 'function' ? this.player.getPlayerState() : -1;
-      if (st === 1) this.player.pauseVideo();
-      else this.player.playVideo();
-      return true;
-    } catch {
-      return false;
+    if (this.player && typeof this.player.getPlayerState === 'function') {
+      try {
+        const st = this.player.getPlayerState();
+        if (st === 1) this.player.pauseVideo();
+        else this.player.playVideo();
+        return true;
+      } catch {
+        /* fall through */
+      }
     }
+    return this._post(this.state === 'playing' ? 'pauseVideo' : 'playVideo');
   }
 
   pause() {
-    if (!this.player) return;
-    try {
-      this.player.pauseVideo();
-    } catch {
-      /* noop */
+    if (this.player) {
+      try {
+        this.player.pauseVideo();
+      } catch {
+        /* noop */
+      }
     }
+    this._post('pauseVideo');
   }
 }
