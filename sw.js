@@ -1,6 +1,6 @@
 // sw.js — Nagham service worker: offline app shell, network-first for API.
 
-const VERSION = 'nagham-v5';
+const VERSION = 'nagham-v6';
 const SHELL = [
   './',
   './index.html',

@@ -42,6 +42,36 @@ export function soundcloudEmbedUrl(trackUrl) {
   return u.toString();
 }
 
+// Official SoundCloud Widget player URL for playing a track without any proxy:
+// the iframe is served from soundcloud.com itself (no CORS), auto_play starts it,
+// hide_related/visual=false keep it audio-only.
+export function soundCloudWidgetUrl(trackUrl) {
+  const params = {
+    url: String(trackUrl).trim(),
+    color: '#a855f7',
+    auto_play: 'true',
+    hide_related: 'true',
+    show_comments: 'false',
+    show_user: 'true',
+    show_reposts: 'false',
+    show_teaser: 'false',
+    visual: 'false',
+  };
+  const u = new URL('https://w.soundcloud.com/player/');
+  for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
+  return u.toString();
+}
+
+// The url SoundCloud's widget should play: the https permalink when we have it,
+// otherwise the public api track URL built from the numeric id.
+export function soundCloudWidgetTarget(track) {
+  if (!track) return '';
+  if (/^https:\/\//i.test(String(track.externalUrl || '').trim())) return String(track.externalUrl).trim();
+  const scId = track.sc && track.sc.id ? String(track.sc.id) : '';
+  const m = scId || (/^sc:(\d+)$/.exec(String(track.id || '')) || [])[1] || '';
+  return m ? `https://api.soundcloud.com/tracks/${m}` : '';
+}
+
 export function soundcloudOEmbedUrl(trackUrl) {
   return `https://soundcloud.com/oembed?format=json&url=${encodeURIComponent(String(trackUrl).trim())}`;
 }
