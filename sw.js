@@ -1,5 +1,5 @@
-// sw.js — SHO-fy service worker: offline app shell, cache-first for same-origin assets.
-const VERSION = 'nagham-v19';
+// sw.js — SHO-fy service worker
+const VERSION = 'nagham-v20';
 const SHELL = ['./', './index.html', './styles.css', './styles-extra.css', './styles-v2.css', './js/ui-extra.css', './js/ui-bg.css', './js/ui-fresh.css', './js/fixes.js', './app.js', './js/core.js', './js/catalog.js', './js/store.js', './js/player.js', './js/youtube.js', './js/youtube-search.js', './js/youtube-stream.js', './js/artists.js', './js/icons.js', './manifest.webmanifest', './icons/favicon.ico', './icons/favicon-32.png', './icons/logo-mark.png', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png'];
 self.addEventListener('install', (event) => { event.waitUntil(caches.open(VERSION).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (event) => { event.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((key) => key !== VERSION).map((key) => caches.delete(key)))).then(() => self.clients.claim())); });

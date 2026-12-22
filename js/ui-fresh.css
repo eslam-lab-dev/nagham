@@ -12,11 +12,11 @@ body { -webkit-font-smoothing: antialiased; }
   -webkit-backdrop-filter: blur(18px) saturate(160%); backdrop-filter: blur(18px) saturate(160%);
   box-shadow: 0 14px 36px rgba(0,0,0,.34), inset 0 1px 0 rgba(255,255,255,.2);
 }
-.quick-card, .qcard, .tlist, .empty-card, .state-card, .favcard-art, .ob-art { border-radius: 24px; }
+.quick-card, .qcard, .tlist, .empty-card, .state-card { border-radius: 24px; }
 .section { margin-top: 30px; }
 .section-head h2 { font-size: 22px; font-weight: 900; letter-spacing: -.02em; }
-.favcard-art img, .ob-art img, .ob-art .art { border-radius: 24px; }
-.favcard-art { overflow: hidden; box-shadow: 0 12px 28px rgba(0,0,0,.42), 0 0 0 1px rgba(255,255,255,.12); transition: transform .3s cubic-bezier(.2,1.2,.3,1), box-shadow .3s ease; }
+.favcard-art { overflow: hidden; border-radius: 50%; box-shadow: 0 12px 28px rgba(0,0,0,.42), 0 0 0 1px rgba(255,255,255,.12); transition: transform .3s cubic-bezier(.2,1.2,.3,1), box-shadow .3s ease; }
+.favcard-art img, .favcard-art .art, .ob-art img, .ob-art .art { border-radius: 50%; }
 .favcard.is-liked .favcard-art, .ob-card.is-liked .ob-art { box-shadow: 0 0 0 2px rgba(216,180,254,.85), 0 0 22px rgba(168,85,247,.45), 0 12px 28px rgba(0,0,0,.42); }
 .favcard:active .favcard-art, .ob-card:active .ob-art, .qcard:active, .quick-card:active, .trow:active { transform: scale(.96); }
 .trow { border-radius: 18px; transition: transform .2s ease, background .2s ease; }
