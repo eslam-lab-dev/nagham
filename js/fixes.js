@@ -1,5 +1,24 @@
-// js/fixes.js — drag-to-close sheet, artist photos, design css loader, cleanup.
+// js/fixes.js — drag-to-close sheet, artist photos, design css, SoundCloud removal.
 function ensureRedesign(){ try{ if(document.getElementById('rd-css')) return; const l=document.createElement('link'); l.id='rd-css'; l.rel='stylesheet'; l.href='./js/ui-redesign.css'; document.head.appendChild(l); }catch(_){} }
+function killSoundCloud(){
+  try{ localStorage.setItem('nagham:home:v4', JSON.stringify({at:0, sc:[]})); }catch(_){}
+  if(!window.__scBlocked){ window.__scBlocked=1;
+    const of=window.fetch; if(typeof of==='function'){
+      window.fetch=function(input, init){ const u=String((input&&input.url)||input||''); if(/soundcloud/i.test(u)) return Promise.reject(new Error('blocked')); return of.apply(this, arguments); };
+    }
+    const scan=()=>{ try{
+      document.querySelectorAll('#view-home section, #view-search .results-block, #searchBody section').forEach((sec)=>{ if((sec.textContent||'').includes('ساوند كلاود')) sec.remove(); });
+      document.querySelectorAll('.set-block').forEach((b)=>{ if((b.textContent||'').includes('ساوند كلاود')) b.remove(); });
+      const w=document.createTreeWalker(document.getElementById('app')||document.body, NodeFilter.SHOW_TEXT);
+      const hits=[]; while(w.nextNode()){ if((w.currentNode.nodeValue||'').includes('ساوند كلاود')) hits.push(w.currentNode); }
+      hits.forEach((n)=>{ n.nodeValue=(n.nodeValue||'').replace(/ساوند كلاود/g,'').replace(/\s·\s·/g,' · '); });
+    }catch(_){} };
+    scan();
+    new MutationObserver(scan).observe(document.body,{childList:true,subtree:true,characterData:true});
+    const lf=document.getElementById('linkForm');
+    if(lf){ lf.addEventListener('submit',(e)=>{ const inp=document.getElementById('linkInput'); const v=inp?inp.value.trim():''; if(/soundcloud/i.test(v)){ e.preventDefault(); e.stopImmediatePropagation(); const er=document.getElementById('linkError'); if(er){ er.textContent='يوتيوب بس — الصق رابط يوتيوب'; er.hidden=false; } } },true); }
+  }
+}
 function bindDrag() {
   const np = document.getElementById('nowPlaying');
   if (!np || np.dataset.dragBound) return;
@@ -40,7 +59,7 @@ async function fillArtistPhotos() {
   } catch (_) {}
 }
 function cleanup() { const body = document.getElementById('sheetBody'); if (!body) return; body.querySelectorAll('.set-block').forEach((blk) => { const t = blk.textContent || ''; if (t.includes('ساوند كلاود') && t.includes('جودة')) blk.remove(); else if (t.includes('ساوند كلاود')) blk.querySelectorAll('p').forEach((p) => { p.textContent = (p.textContent || '').replace(/\s*·?\s*ساوند كلاود\s*·?/g, ' · '); }); }); }
-function start() { ensureRedesign(); bindDrag(); const sheet = document.getElementById('sheetBody'); if (sheet) new MutationObserver(cleanup).observe(sheet, { childList: true, subtree: true }); document.querySelectorAll('.seg').forEach((el) => el.remove()); fillArtistPhotos(); }
+function start() { ensureRedesign(); killSoundCloud(); bindDrag(); const sheet = document.getElementById('sheetBody'); if (sheet) new MutationObserver(cleanup).observe(sheet, { childList: true, subtree: true }); document.querySelectorAll('.seg').forEach((el) => el.remove()); fillArtistPhotos(); }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 setTimeout(start, 400);
 setTimeout(fillArtistPhotos, 2500);
