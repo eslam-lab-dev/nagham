@@ -73,12 +73,12 @@ export function artistQuery(artist) {
 }
 
 // Cached artwork for an artist: the thumbnail of the artist's top YouTube video
-// (free, keyless, CORS-friendly image host). Reuses cached artist songs when we have
-// them so no extra search is needed.
+// (small mqdefault size to keep memory low on phones). Reuses cached artist songs
+// when we have them so no extra search is needed.
 function youTubeThumb(videoId) {
   const id = String(videoId || '').trim();
   if (!/^[A-Za-z0-9_-]{11}$/.test(id)) return '';
-  return `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
+  return `https://i.ytimg.com/vi/${id}/mqdefault.jpg`;
 }
 
 const pendingArt = new Map();
@@ -144,15 +144,25 @@ export async function fetchArtistSongs(artist, opts = {}) {
   if (!opts.force && hit && Array.isArray(hit.tracks) && hit.tracks.length && Date.now() - (hit.at || 0) < SONGS_TTL) {
     return hit.tracks;
   }
+  // Light search: two Invidious instances only, no Piped, no HTML page proxies, short
+  // deadline, few results. Keeps iOS memory low while the home page fills in.
+  const lightOpts = {
+    invidious: INVIDIOUS_INSTANCES.slice(0, 2),
+    piped: [],
+    proxies: [],
+    deadlineMs: opts.deadlineMs || 4500,
+    timeoutMs: 2500,
+  };
+  const limit = opts.limit || 8;
   let list = [];
   try {
-    list = await searchYouTube(artistQuery(a), opts.limit || 14, { deadlineMs: opts.deadlineMs || 8000 });
+    list = await searchYouTube(artistQuery(a), limit, lightOpts);
   } catch {
     list = [];
   }
   if (!list.length) {
     try {
-      list = await searchYouTube(a.query || a.name, opts.limit || 14, { deadlineMs: opts.deadlineMs || 8000 });
+      list = await searchYouTube(a.query || a.name, limit, lightOpts);
     } catch {
       list = [];
     }
@@ -180,7 +190,13 @@ export async function searchArtistSongs(name, opts = {}) {
   const store = readJson(SONGS_KEY, {});
   const hit = store['q:' + key];
   if (hit && Array.isArray(hit.tracks) && hit.tracks.length && Date.now() - (hit.at || 0) < SONGS_TTL) return hit.tracks;
-  const list = await searchYouTube(artistQuery({ name: key, query: key }), opts.limit || 14, { deadlineMs: opts.deadlineMs || 8000 });
+  const list = await searchYouTube(artistQuery({ name: key, query: key }), opts.limit || 8, {
+    invidious: INVIDIOUS_INSTANCES.slice(0, 2),
+    piped: [],
+    proxies: [],
+    deadlineMs: opts.deadlineMs || 4500,
+    timeoutMs: 2500,
+  });
   if (list.length) {
     store['q:' + key] = { at: Date.now(), tracks: list };
     writeJson(SONGS_KEY, store);
