@@ -38,8 +38,20 @@ const QUALITIES = [
   ['data', 'موفر ~96'],
   ['balanced', 'متوازن ~128'],
   ['high', 'عالي ~160'],
+  ['high', 'عالي ~160'],
 ];
 const SC_HOME_QUERY = 'عمرو دياب';
+const SEARCH_SOURCE_KEY = 'nagham:search_source';
+
+function loadSearchSource() {
+  try {
+    const v = localStorage.getItem(SEARCH_SOURCE_KEY);
+    if (v === 'soundcloud' || v === 'youtube' || v === 'all') return v;
+  } catch {
+    /* storage blocked */
+  }
+  return 'all';
+}
 
 function loadSettings() {
   try {
@@ -83,7 +95,7 @@ const state = {
     cacheAt: 0,
     sessionLoaded: false,
   },
-  search: { query: '', results: null, status: 'idle' },
+  search: { query: '', results: null, status: 'idle', source: loadSearchSource() },
   sc: { status: 'idle' },
   yt: { status: 'idle' },
   ytQueue: { list: [], index: -1 },
@@ -511,13 +523,30 @@ function renderSearchLoading() {
   body.innerHTML = `<section class="results-block"><div class="section-head"><h2>بيدوّر…</h2></div>${trackSkeletons(5)}</section>`;
 }
 
+function searchSegHtml() {
+  const opts = [
+    ['all', 'الكل'],
+    ['soundcloud', 'ساوند كلاود'],
+    ['youtube', 'يوتيوب'],
+  ];
+  return `<div class="seg" role="group" aria-label="مصدر البحث">${opts
+    .map(
+      ([id, label]) =>
+        `<button class="seg-btn${state.search.source === id ? ' is-on' : ''}" type="button" data-action="search-source" data-source="${id}" aria-pressed="${state.search.source === id}">${label}</button>`,
+    )
+    .join('')}</div>`;
+}
+
 function renderSearchResults() {
   const r = state.search.results;
   const body = $('#searchBody');
   if (!body || !r) return;
+  const seg = searchSegHtml();
+  const source = state.search.source || 'all';
   const loading = r.loading || {};
   const loadingAny = Object.values(loading).some(Boolean);
   const tracks = mergeSearchTracks([r.audiusTracks || [], r.itunesTracks || [], r.scTracks || []], r.query, { limit: 36 });
+  const scTracks = r.scTracks || [];
   const ytItems = r.youtube || [];
   const albums = r.albums || [];
   const playlists = r.playlists || [];
@@ -533,20 +562,48 @@ function renderSearchResults() {
     radioStations.length +
     archiveItems.length;
 
+  // Owner asked which source he wants: الكل / ساوند كلاود / يوتيوب (last choice remembered).
+  if (source === 'soundcloud') {
+    if (!scTracks.length) {
+      if (loading.sc) {
+        body.innerHTML = `${seg}<section class="results-block"><div class="section-head"><h2>ساوند كلاود</h2><span class="section-sub">بيدوّر…</span></div>${trackSkeletons(4)}</section>`;
+      } else {
+        body.innerHTML = `${seg}<div class="state-card glass-panel"><div class="empty-ic">${icons.search}</div><h3>مفيش نتايج على ساوند كلاود لـ «${esc(r.query)}»</h3><p>جرّب «الكل» أو كلمة تانية</p></div>`;
+      }
+      return;
+    }
+    const key = registerList(scTracks, 'search-sc');
+    body.innerHTML = `${seg}<section class="results-block"><div class="section-head"><h2>ساوند كلاود</h2><span class="section-sub">${scTracks.length} نتيجة</span></div>${trackListHtml(scTracks, key)}</section>`;
+    return;
+  }
+  if (source === 'youtube') {
+    if (!ytItems.length) {
+      if (loading.youtube) {
+        body.innerHTML = `${seg}<section class="results-block"><div class="section-head"><h2>يوتيوب</h2><span class="section-sub">بيدوّر…</span></div>${trackSkeletons(4)}</section>`;
+      } else {
+        body.innerHTML = `${seg}<div class="state-card glass-panel"><div class="empty-ic">${icons.search}</div><h3>مفيش نتايج على يوتيوب لـ «${esc(r.query)}»</h3><p>جرّب «الكل» أو كلمة تانية</p></div>`;
+      }
+      return;
+    }
+    const key = registerList(ytItems, 'search-youtube');
+    body.innerHTML = `${seg}<section class="results-block"><div class="section-head"><h2>يوتيوب</h2><span class="section-sub">${ytItems.length} نتيجة</span></div>${trackListHtml(ytItems, key)}</section>`;
+    return;
+  }
+
   if (!total) {
     if (loadingAny) {
       const waits = [];
       if (loading.audius || loading.itunes) waits.push('بيدوّر في الأغاني…');
       if (loading.sc) waits.push('بيدوّر في ساوند كلاود…');
       if (loading.youtube) waits.push('بيدوّر في يوتيوب…');
-      body.innerHTML = `<section class="results-block"><div class="section-head"><h2>بيدوّر…</h2></div>${trackSkeletons(4)}${waits.length ? `<p class="sc-search-hint">${esc(waits.join(' · '))}</p>` : ''}</section>`;
+      body.innerHTML = `${seg}<section class="results-block"><div class="section-head"><h2>بيدوّر…</h2></div>${trackSkeletons(4)}${waits.length ? `<p class="sc-search-hint">${esc(waits.join(' · '))}</p>` : ''}</section>`;
       return;
     }
     if (!r.anyOk) {
       renderSearchError();
       return;
     }
-    body.innerHTML = `<div class="state-card glass-panel"><div class="empty-ic">${icons.search}</div><h3>مفيش نتايج لـ «${esc(r.query)}»</h3><p>جرّب كلمة تانية أو اسم فنان</p></div>`;
+    body.innerHTML = `${seg}<div class="state-card glass-panel"><div class="empty-ic">${icons.search}</div><h3>مفيش نتايج لـ «${esc(r.query)}»</h3><p>جرّب كلمة تانية أو اسم فنان</p></div>`;
     return;
   }
 
@@ -557,7 +614,7 @@ function renderSearchResults() {
   } else if (loading.audius || loading.itunes) {
     parts.push(`<section class="results-block"><div class="section-head"><h2>أغاني</h2><span class="section-sub">بيدوّر…</span></div>${trackSkeletons(3)}</section>`);
   }
-  if (loading.sc && !(r.scTracks || []).length) {
+  if (loading.sc && !scTracks.length) {
     // SoundCloud's free relay is slow; keep it non-blocking and fill in when it lands.
     parts.push(`<p class="sc-search-hint">بيدوّر في ساوند كلاود…</p>`);
   }
@@ -581,7 +638,7 @@ function renderSearchResults() {
   if (archiveItems.length) {
     parts.push(`<section class="results-block"><div class="section-head"><h2>أرشيف</h2><span class="section-sub">${archiveItems.length} نتيجة</span></div><div class="hscroll">${archiveItems.map(archiveCardHtml).join('')}</div></section>`);
   }
-  body.innerHTML = parts.join('');
+  body.innerHTML = `${seg}${parts.join('')}`;
 }
 
 function renderSearchError() {
@@ -1481,17 +1538,11 @@ function showYouTubePlayer({ url, title, author, thumb }) {
 
 function playYouTubeTrack(track, list = null, index = -1) {
   if (!track || !track.youtube || !track.youtube.videoId) return;
-  const url = `https://www.youtube.com/watch?v=${track.youtube.videoId}`;
   if (Array.isArray(list) && index >= 0) state.ytQueue = { list, index };
   const errEl = $('#linkError');
   if (errEl) errEl.hidden = true;
-  showYouTubePlayer({ url, title: track.title, author: track.artist, thumb: artworkUrl(track.artwork, '480x480') });
-  const nextBtn = $('#ytNextBtn');
-  if (nextBtn) nextBtn.hidden = !findNextYouTube(state.ytQueue.list, state.ytQueue.index);
-  if (player && player.playing) player.pause();
-  if (scController && state.sc.status === 'playing') scController.pause();
-  // Mounted synchronously inside the tap: iOS Safari starts the video only then.
-  if (ytController) ytController.mount(url, { autoplay: true });
+  // Audio only: the player runs an offscreen YouTube iframe, no video panel on screen.
+  if (player) player.playList([track], 0);
 }
 
 function playNextYouTube() {
@@ -1616,18 +1667,17 @@ function initPlayPanels() {
       const parsed = parseYouTubeUrl(url);
       if (parsed) {
         if (errEl) errEl.hidden = true;
-        state.ytQueue = { list: [], index: -1 };
-        showYouTubePlayer({
-          url: parsed.watchUrl,
+        const ytTrack = {
+          id: `yt:${parsed.videoId || parsed.listId}`,
+          source: 'youtube',
           title: parsed.kind === 'playlist' ? 'قائمة يوتيوب' : 'فيديو يوتيوب',
-          author: parsed.kind === 'playlist' ? 'قائمة تشغيل' : 'فيديو',
-          thumb: '',
-        });
-        const nextBtn = $('#ytNextBtn');
-        if (nextBtn) nextBtn.hidden = true;
-        if (player && player.playing) player.pause();
-        if (scController && state.sc.status === 'playing') scController.pause();
-        if (ytController) ytController.mount(url, { autoplay: true });
+          artist: 'يوتيوب',
+          artwork: null,
+          duration: 0,
+          streamable: true,
+          youtube: { videoId: parsed.videoId, listId: parsed.listId, kind: parsed.kind, watchUrl: parsed.watchUrl },
+        };
+        player.playList([ytTrack], 0);
         return;
       }
       if (isValidSoundCloudUrl(url)) {
@@ -1660,10 +1710,6 @@ function handleAction(el) {
       const index = Number(el.dataset.index);
       if (!list || !list[index]) return;
       if (state.tab === 'search' && state.search.query) store.addRecentSearch(state.search.query);
-      if (list[index].source === 'youtube') {
-        playYouTubeTrack(list[index], list, index);
-        break;
-      }
       player.playList(list, index);
       break;
     }
@@ -1815,6 +1861,19 @@ function handleAction(el) {
     case 'search-term': {
       const q = el.dataset.q || '';
       submitSearchTerm(q);
+      break;
+    }
+    case 'search-source': {
+      const src = el.dataset.source;
+      if (src === 'all' || src === 'soundcloud' || src === 'youtube') {
+        state.search.source = src;
+        try {
+          localStorage.setItem(SEARCH_SOURCE_KEY, src);
+        } catch {
+          /* storage blocked */
+        }
+        renderSearchResults();
+      }
       break;
     }
     case 'toggle-link': {
