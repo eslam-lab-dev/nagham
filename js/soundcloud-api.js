@@ -125,15 +125,20 @@ export async function fetchViaProxy(target, opts = {}) {
   const doFetch = fetchImpl || fetch;
   const errors = [];
   let authFailed = false;
+  // When timeoutMs is given it is the overall budget for the whole call across relays.
+  const budgetEnd = timeoutMs ? Date.now() + timeoutMs : 0;
 
   for (let round = 0; round < Math.max(1, rounds); round++) {
+    if (budgetEnd && Date.now() >= budgetEnd) break;
     if (round > 0 && backoffMs > 0) await sleepImpl(backoffMs * round);
     for (const relayIndex of orderedRelayIndexes(maxProxies)) {
+      if (budgetEnd && Date.now() >= budgetEnd) break;
       const wrap = SC_PROXIES[relayIndex];
       const url = wrap(target);
       // Per-relay timeout: allorigins /get gets 25 s so a big payload finishes arriving.
       const baseTimeout = SC_PROXY_TIMEOUT_MS[relayIndex] || 5000;
-      const attemptTimeout = timeoutMs ? Math.min(baseTimeout, timeoutMs) : baseTimeout;
+      let attemptTimeout = timeoutMs ? Math.min(baseTimeout, timeoutMs) : baseTimeout;
+      if (budgetEnd) attemptTimeout = Math.min(attemptTimeout, Math.max(1, budgetEnd - Date.now()));
       let timer = null;
       let controller = null;
       let signal;
