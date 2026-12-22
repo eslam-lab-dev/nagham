@@ -180,3 +180,41 @@
 .tabbar .tab {
   flex: 1 1 0;
 }
+
+/* Search source chooser: الكل / ساوند كلاود / يوتيوب */
+.seg {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  margin: 4px 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+}
+
+.seg-btn {
+  flex: 1 1 0;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.7;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.seg-btn.is-on {
+  opacity: 1;
+  background: linear-gradient(135deg, rgba(168, 85, 247, 0.55), rgba(236, 72, 153, 0.5));
+  box-shadow: 6px 18px 28px rgba(168, 85, 247, 0.28);
+}
+
+.seg-btn:active {
+  transform: scale(0.97);
+}
