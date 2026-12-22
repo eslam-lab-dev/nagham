@@ -15,6 +15,7 @@ import {
 import { streamCandidates, ensureNodes } from './audius.js';
 import { youtubeEmbedSrc, preloadYouTubeApi, friendlyYouTubeError } from './youtube.js';
 import { fetchYouTubeAudioStream } from './youtube-stream.js';
+import { resolveSoundCloudUrl } from './soundcloud-api.js';
 
 const AUDIUS_HOST = 'https://api.audius.co';
 const HLS_CDN = 'https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js';
@@ -131,8 +132,15 @@ export class Player extends EventTarget {
       this.isBuffering = false;
       this.emit('state');
     });
-    a.addEventListener('ended', () => this.next({ manual: false }));
-    a.addEventListener('error', () => this._onAudioError());
+    a.addEventListener('ended', () => {
+      // Ignore the tiny silent placeholder used to arm iOS before the real stream arrives.
+      if (String(a.currentSrc || a.src || '').startsWith('data:audio/wav')) return;
+      this.next({ manual: false });
+    });
+    a.addEventListener('error', () => {
+      if (String(a.currentSrc || a.src || '').startsWith('data:audio/wav')) return;
+      this._onAudioError();
+    });
   }
 
   _scOn() {
@@ -206,13 +214,14 @@ export class Player extends EventTarget {
     this._destroyHls();
     this._scFallback = null;
 
-    // SoundCloud plays through the official SoundCloud Widget iframe, served from
-    // soundcloud.com itself (no CORS relay at all): the widget handles the stream.
+    // SoundCloud on iOS/WebKit: the signed progressive MP3 plays in the <audio>
+    // element (background playback + lock screen, no hidden-iframe autoplay block).
+    // The official Widget iframe stays as the fallback if the stream won't resolve.
     if (track.source === 'soundcloud' && !track.streamUrl) {
-      this._loadSoundCloudWidget(track, autoplay, token);
+      this._loadSoundCloudAudio(track, autoplay, token);
       return;
     }
-    // YouTube plays AUDIO only: audio-only stream in the audio engine, iframe fallback.
+    // YouTube plays AUDIO only: an offscreen official YouTube iframe, never shown.
     if (track.source === 'youtube' && track.youtube) {
       this._loadYouTubeAudio(track, autoplay, token);
       return;
@@ -256,7 +265,7 @@ export class Player extends EventTarget {
     f.setAttribute('allow', 'autoplay; encrypted-media');
     f.setAttribute('scrolling', 'no');
     f.setAttribute('frameborder', '0');
-    f.style.cssText = 'position:fixed;left:-420px;top:0;width:320px;height:166px;border:0;opacity:0.01;pointer-events:none;';
+    f.style.cssText = 'position:fixed;right:4px;bottom:86px;width:160px;height:60px;border:0;opacity:0.01;pointer-events:none;z-index:-1;';
     // The widget sends no events until the parent subscribes with addEventListener;
     // subscribe on every load and again whenever it reports ready.
     f.addEventListener('load', () => this._subscribeSc());
@@ -310,6 +319,10 @@ export class Player extends EventTarget {
           this.emit('state');
           break;
         case 'play':
+          if (this._scTimer) {
+            clearTimeout(this._scTimer);
+            this._scTimer = null;
+          }
           sec.playing = true;
           sec.ready = true;
           this.isBuffering = false;
@@ -371,6 +384,49 @@ export class Player extends EventTarget {
     });
   }
 
+  // Primary SoundCloud path: resolve the signed progressive stream URL (api-v2 via
+  // CORS relay) and play it in the audio element - works on iOS Safari/WebKit where a
+  // hidden SoundCloud widget iframe cannot be started without a gesture inside it.
+  _loadSoundCloudAudio(track, autoplay, token) {
+    this._destroyHls();
+    this._stopYouTubeEngine();
+    this._stopScWidget();
+    const a = this.audio;
+    // Re-arm the media element inside the tap gesture so iOS starts it once the
+    // stream URL resolves asynchronously.
+    try {
+      a.src = SILENT_WAV;
+      const p = a.play();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch {
+      /* noop */
+    }
+    this.candidates = [];
+    this.candidateIndex = 0;
+    this.isBuffering = true;
+    this._ytFallback = null;
+    this._scFallback = () => this._loadSoundCloudWidget(track, autoplay, token);
+    this._updateMediaSession(track);
+    this.emit('track', track);
+    this.emit('state');
+    resolveSoundCloudUrl(track, this.quality || 'balanced', { timeoutMs: 7000, rounds: 1 })
+      .then((res) => {
+        if (token !== this._loadToken) return;
+        const url = res && res.url ? res.url : '';
+        if (!url) throw new Error('no_stream_url');
+        this.candidates = [url];
+        this.candidateIndex = 0;
+        this._playResolved(url, autoplay, token);
+      })
+      .catch((err) => {
+        if (token !== this._loadToken) return;
+        this._lastError = (err && err.message) || 'resolve_failed';
+        // Stream couldn't resolve: fall back to the official widget iframe.
+        if (this._tryScFallback()) return;
+        this._failSoundCloud(token, this._lastError);
+      });
+  }
+
   _loadSoundCloudWidget(track, autoplay, token) {
     this._destroyHls();
     this._stopYouTubeEngine();
@@ -400,6 +456,13 @@ export class Player extends EventTarget {
     this.isBuffering = true;
     // Set src synchronously inside the user's tap so iOS Safari starts playback.
     frame.src = soundCloudWidgetUrl(target);
+    // If the widget never reports ready/playing, surface the reason instead of hanging.
+    if (this._scTimer) clearTimeout(this._scTimer);
+    this._scTimer = setTimeout(() => {
+      if (token !== this._loadToken || !this._scOn() || this._scWidget.token !== token) return;
+      if (this._scWidget.playing || this._scWidget.ready) return;
+      this._failSoundCloud(token, 'widget_timeout');
+    }, 9000);
     // The load listener subscribes; belt and braces in case load fired before binding.
     const subToken = token;
     for (const delay of [400, 1200, 2600]) {
@@ -413,6 +476,10 @@ export class Player extends EventTarget {
   }
 
   _stopScWidget() {
+    if (this._scTimer) {
+      clearTimeout(this._scTimer);
+      this._scTimer = null;
+    }
     if (!this._scFrame && !this._scWidget) return;
     this._scWidget = null;
     this.isBuffering = false;
@@ -430,7 +497,7 @@ export class Player extends EventTarget {
     }
   }
 
-  /* ---------- YouTube audio-only engine (offscreen official iframe fallback) ---------- */
+  /* ---------- YouTube audio-only engine (offscreen official iframe) ---------- */
 
   _ensureYtFrame() {
     if (this._ytFrame) return this._ytFrame;
@@ -439,7 +506,7 @@ export class Player extends EventTarget {
     f.title = 'YouTube';
     f.setAttribute('allow', 'autoplay; encrypted-media');
     f.setAttribute('frameborder', '0');
-    f.style.cssText = 'position:fixed;left:-480px;top:0;width:320px;height:180px;border:0;opacity:0.01;pointer-events:none;';
+    f.style.cssText = 'position:fixed;right:4px;bottom:86px;width:160px;height:90px;border:0;opacity:0.01;pointer-events:none;z-index:-1;';
     document.body.appendChild(f);
     this._ytFrame = f;
     return f;
@@ -533,6 +600,7 @@ export class Player extends EventTarget {
 
   // Last-resort fallback: the official offscreen YouTube iframe (streams video too).
   _loadYouTubeAudioIframe(track, autoplay, token) {
+    this._ytFallback = null;
     this._destroyHls();
     this._stopScWidget();
     try {
@@ -656,7 +724,8 @@ export class Player extends EventTarget {
     this._updateMediaSession(track);
     this.emit('track', track);
     this.emit('state');
-    fetchYouTubeAudioStream(videoId, { quality: this.ytQuality || 'data' })
+    this._ytFallback = () => this._loadYouTubeAudioIframe(track, autoplay, token);
+    fetchYouTubeAudioStream(videoId, { quality: this.ytQuality || 'data', deadlineMs: 5200, timeoutMs: 2200 })
       .then((stream) => {
         if (token !== this._loadToken) return;
         if (!stream || !stream.url) throw new Error('no_stream');
@@ -693,6 +762,16 @@ export class Player extends EventTarget {
     return false;
   }
 
+  _tryYtFallback() {
+    const fb = this._ytFallback;
+    if (typeof fb === 'function') {
+      this._ytFallback = null;
+      fb();
+      return true;
+    }
+    return false;
+  }
+
   _soundCloudErrorText(code) {
     const c = String(code || '');
     if (c === 'proxy_failed' || c === 'resolve_failed') return 'السيرفر الوسيط مش راد، جرّب تاني';
@@ -701,12 +780,17 @@ export class Player extends EventTarget {
     if (c === 'hls_unsupported') return 'المتصفح مش عارف يشغّل الصيغة دي';
     if (c === 'no_widget_url') return 'مفيش رابط للتراك ده';
     if (c === 'widget_error') return 'ساوند كلاود مش قادر يشغّل التراك ده';
-    if (c === 'notAllowed') return 'اضغط تشغيل تاني (المتصفح منع التشغيل التلقائي)';
+    if (c === 'widget_timeout') return 'ساوند كلاود مافتحش في الوقت - جرّب تاني';
+    if (c === 'play_failed' || c === 'NotAllowedError' || c === 'notAllowed') return 'اضغط تشغيل تاني (المتصفح منع التشغيل التلقائي)';
     return c ? `حصلت مشكلة (${c})` : 'حصلت مشكلة';
   }
 
   _failSoundCloud(token, code) {
     if (token !== this._loadToken) return;
+    if (this._scTimer) {
+      clearTimeout(this._scTimer);
+      this._scTimer = null;
+    }
     this.isBuffering = false;
     this._scFallback = null;
     if (this._scWidget) this._scWidget.playing = false;
@@ -778,6 +862,7 @@ export class Player extends EventTarget {
           this._failSoundCloud(token, code);
           return;
         }
+        if (this.current && this.current.source === 'youtube' && this._tryYtFallback()) return;
         this.emit('toast', 'تعذّر تشغيل الأغنية دي');
         this._onTrackFailed();
       });
@@ -788,7 +873,7 @@ export class Player extends EventTarget {
     if (this.current.isLive) return;
     this.errorStreak += 1;
     const total = Math.max(1, this.queue.tracks.length);
-    if (this.errorStreak >= total) {
+    if (this.errorStreak >= Math.min(total, 2)) {
       this.audio.pause();
       this.emit('state');
       this.emit('toast', 'تعذر تشغيل الأغنية، جرّب حاجة تانية');
@@ -810,8 +895,11 @@ export class Player extends EventTarget {
       if (p && typeof p.catch === 'function') p.catch(() => {});
       return;
     }
-    // SoundCloud: try the next transcoding (progressive mp3 / other HLS rendition).
+    // SoundCloud: fall back to the widget (or next transcoding) before giving up.
     if (this.current.source === 'soundcloud' && this._tryScFallback()) return;
+    // YouTube: if an audio-only stream loaded but the element rejected it, play the
+    // official offscreen embed instead of skipping the track.
+    if (this.current.source === 'youtube' && this._tryYtFallback()) return;
     // A live stream that will not start should stop cleanly instead of skipping stations.
     if (this.current.isLive) {
       this.audio.pause();
@@ -822,7 +910,7 @@ export class Player extends EventTarget {
     // Every node failed for this track: move on.
     this.errorStreak += 1;
     const total = Math.max(1, this.queue.tracks.length);
-    if (this.errorStreak >= total) {
+    if (this.errorStreak >= Math.min(total, 2)) {
       this.audio.pause();
       this.emit('state');
       this.emit('toast', 'تعذر تشغيل الأغنية، جرّب حاجة تانية');
@@ -1026,7 +1114,7 @@ export class Player extends EventTarget {
       navigator.mediaSession.metadata = new MediaMetadata({
         title: track.title,
         artist: track.artist,
-        album: 'نغم',
+        album: 'SHO-fy',
         artwork,
       });
     } catch {
