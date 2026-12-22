@@ -259,8 +259,36 @@ test('relay health ranks a working relay first on the next call', async () => {
   assert.ok(seen[0].includes('codetabs'), 'healthy relay tried first next time');
 });
 
-test('per-relay timeouts give allorigins /get room to finish a slow payload', () => {
-  assert.ok(SC_PROXY_TIMEOUT_MS[0] >= 20000, 'allorigins /get waits ~25s');
-  assert.ok(SC_PROXIES[0]('https://x.test').includes('allorigins.win/get'));
+test('per-relay timeouts: allorigins /raw goes first with a long timeout, /get second', () => {
+  assert.ok(SC_PROXY_TIMEOUT_MS[0] >= 15000, 'allorigins /raw waits ~20s');
+  assert.ok(SC_PROXIES[0]('https://x.test').includes('allorigins.win/raw'));
+  assert.ok(SC_PROXIES[1]('https://x.test').includes('allorigins.win/get'));
   assert.ok(SC_PROXY_TIMEOUT_MS.length === SC_PROXIES.length);
+});
+
+test('an in-flight SoundCloud search is shared by a second call (prefetch reuse)', async () => {
+  resetSoundCloudApiState();
+  let release;
+  const gate = new Promise((r) => {
+    release = r;
+  });
+  let calls = 0;
+  const fetchImpl = async (url) => {
+    const decoded = decodeURIComponent(url);
+    if (decoded.includes('soundcloud.com/') && !decoded.includes('api-v2.soundcloud.com')) return response(CID_HTML);
+    if (decoded.includes('api-v2.soundcloud.com/search/tracks')) {
+      calls += 1;
+      await gate;
+      return response({ collection: [rawTrack] });
+    }
+    return response('no', { status: 404 });
+  };
+  const a = searchSoundCloud('عمرو دياب', 12, { fetchImpl, sleepImpl: async () => {} });
+  const b = searchSoundCloud('عمرو دياب', 12, { fetchImpl, sleepImpl: async () => {} });
+  await new Promise((r) => setTimeout(r, 0));
+  release();
+  const [ra, rb] = await Promise.all([a, b]);
+  assert.equal(ra.length, 1);
+  assert.equal(rb.length, 1);
+  assert.equal(calls, 1, 'both callers shared one relay request');
 });
