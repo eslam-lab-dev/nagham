@@ -13,6 +13,7 @@ import {
   APP_NAME,
 } from './core.js';
 import { streamCandidates, ensureNodes } from './audius.js';
+import { youtubeEmbedSrc, preloadYouTubeApi, friendlyYouTubeError } from './youtube.js';
 
 const AUDIUS_HOST = 'https://api.audius.co';
 const HLS_CDN = 'https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js';
@@ -56,6 +57,9 @@ export class Player extends EventTarget {
     this._scFrame = null;
     this._scWidget = null;
     this._scAutoplay = false;
+    this._ytFrame = null;
+    this._yt = null;
+    this._ytTimer = null;
     this.quality = 'balanced';
     this._bindScMessages();
 
@@ -129,12 +133,22 @@ export class Player extends EventTarget {
     return !!(this._scWidget && this._scWidget.active);
   }
 
+  _ytOn() {
+    return !!(this._yt && this._yt.active);
+  }
+
   get playing() {
+    if (this._ytOn()) return !!this._yt.playing;
     if (this._scOn()) return !!this._scWidget.playing;
     return !!this.current && !this.audio.paused && !this.audio.ended;
   }
 
   get duration() {
+    if (this._ytOn()) {
+      const yms = this._yt.durationMs;
+      if (yms > 0) return yms / 1000;
+      return this.current && this.current.duration ? this.current.duration : 0;
+    }
     if (this._scOn()) {
       const ms = this._scWidget.durationMs;
       if (ms > 0) return ms / 1000;
@@ -146,6 +160,7 @@ export class Player extends EventTarget {
   }
 
   get currentTime() {
+    if (this._ytOn()) return (this._yt.positionMs || 0) / 1000;
     if (this._scOn()) return (this._scWidget.positionMs || 0) / 1000;
     return Number.isFinite(this.audio.currentTime) ? this.audio.currentTime : 0;
   }
@@ -191,7 +206,13 @@ export class Player extends EventTarget {
       this._loadSoundCloudWidget(track, autoplay, token);
       return;
     }
+    // YouTube plays AUDIO only: an offscreen official YouTube iframe, never shown.
+    if (track.source === 'youtube' && track.youtube) {
+      this._loadYouTubeAudio(track, autoplay, token);
+      return;
+    }
     this._stopScWidget();
+    this._stopYouTubeEngine();
 
     const direct = [];
     if (Array.isArray(track.streamUrls)) {
@@ -346,6 +367,7 @@ export class Player extends EventTarget {
 
   _loadSoundCloudWidget(track, autoplay, token) {
     this._destroyHls();
+    this._stopYouTubeEngine();
     try {
       this.audio.pause();
     } catch {
@@ -400,6 +422,196 @@ export class Player extends EventTarget {
         /* noop */
       }
     }
+  }
+
+  /* ---------- YouTube audio-only engine (offscreen official iframe) ---------- */
+
+  _ensureYtFrame() {
+    if (this._ytFrame) return this._ytFrame;
+    const f = document.createElement('iframe');
+    f.id = 'ytAudioEngine';
+    f.title = 'YouTube';
+    f.setAttribute('allow', 'autoplay; encrypted-media');
+    f.setAttribute('frameborder', '0');
+    f.style.cssText = 'position:fixed;left:-480px;top:0;width:320px;height:180px;border:0;opacity:0.01;pointer-events:none;';
+    document.body.appendChild(f);
+    this._ytFrame = f;
+    return f;
+  }
+
+  _stopYouTubeEngine() {
+    if (!this._ytFrame && !this._yt) return;
+    if (this._ytTimer) {
+      clearInterval(this._ytTimer);
+      this._ytTimer = null;
+    }
+    const p = this._yt && this._yt.player;
+    this._yt = null;
+    if (p) {
+      try {
+        p.destroy();
+      } catch {
+        /* noop */
+      }
+    }
+    if (this._ytFrame) {
+      try {
+        this._ytFrame.src = 'about:blank';
+      } catch {
+        /* noop */
+      }
+    }
+  }
+
+  _ytCommand(func, args = []) {
+    const p = this._yt && this._yt.player;
+    if (p && typeof p[func] === 'function') {
+      try {
+        p[func](...args);
+        return true;
+      } catch {
+        /* fall through to postMessage */
+      }
+    }
+    const f = this._ytFrame;
+    if (!f || !f.contentWindow) return false;
+    try {
+      f.contentWindow.postMessage(JSON.stringify({ event: 'command', func, args }), '*');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  _onYtState(token, data) {
+    if (token !== this._loadToken || !this._ytOn() || this._yt.token !== token) return;
+    const S = (typeof window !== 'undefined' && window.YT && window.YT.PlayerState) || {};
+    const PLAYING = S.PLAYING ?? 1;
+    const PAUSED = S.PAUSED ?? 2;
+    const ENDED = S.ENDED ?? 0;
+    const BUFFERING = S.BUFFERING ?? 3;
+    const sec = this._yt;
+    if (data === PLAYING) {
+      sec.playing = true;
+      sec.buffering = false;
+      sec.ready = true;
+      this.isBuffering = false;
+      this.errorStreak = 0;
+      this._setPlaybackState('playing');
+      this.emit('state');
+    } else if (data === PAUSED) {
+      sec.playing = false;
+      this._setPlaybackState('paused');
+      this.emit('state');
+    } else if (data === ENDED) {
+      sec.playing = false;
+      this.emit('state');
+      if (sec.token === this._loadToken) this.next({ manual: false });
+    } else if (data === BUFFERING) {
+      sec.buffering = true;
+      this.isBuffering = true;
+      this.emit('state');
+    }
+  }
+
+  _onYtError(token, code) {
+    if (token !== this._loadToken || !this._ytOn() || this._yt.token !== token) return;
+    this._yt.playing = false;
+    this._yt.buffering = false;
+    this.isBuffering = false;
+    this._setPlaybackState('paused');
+    this.emit('state');
+    this.emit('toast', friendlyYouTubeError(code));
+    this._onTrackFailed();
+  }
+
+  _loadYouTubeAudio(track, autoplay, token) {
+    this._destroyHls();
+    this._stopScWidget();
+    try {
+      this.audio.pause();
+    } catch {
+      /* noop */
+    }
+    const yt = track.youtube || {};
+    const parsed = {
+      kind: yt.kind || (yt.videoId ? 'video' : 'playlist'),
+      videoId: yt.videoId || '',
+      listId: yt.listId || yt.list || '',
+      watchUrl: yt.watchUrl || (yt.videoId ? `https://www.youtube.com/watch?v=${yt.videoId}` : ''),
+    };
+    if (!parsed.videoId && !parsed.listId) {
+      this._onYtError(token, 2);
+      return;
+    }
+    const frame = this._ensureYtFrame();
+    if (this._ytTimer) {
+      clearInterval(this._ytTimer);
+      this._ytTimer = null;
+    }
+    this._yt = {
+      active: true,
+      ready: false,
+      playing: false,
+      buffering: true,
+      positionMs: 0,
+      durationMs: (track.duration || 0) * 1000,
+      token,
+      player: null,
+    };
+    this.isBuffering = true;
+    // src set synchronously inside the user's tap so iOS Safari starts playback,
+    // and the iframe stays offscreen: audio only, no video on screen.
+    frame.src = youtubeEmbedSrc(parsed, { autoplay: !!autoplay });
+    const sec = this._yt;
+    preloadYouTubeApi()
+      .then((YT) => {
+        if (token !== this._loadToken || !this._ytOn() || sec !== this._yt || !YT || !YT.Player) return;
+        try {
+          sec.player = new YT.Player(frame, {
+            events: {
+              onReady: () => {
+                if (sec !== this._yt) return;
+                sec.ready = true;
+                if (autoplay) {
+                  try {
+                    sec.player && sec.player.playVideo && sec.player.playVideo();
+                  } catch {
+                    /* noop */
+                  }
+                }
+              },
+              onStateChange: (e) => this._onYtState(token, e && e.data),
+              onError: (e) => this._onYtError(token, e && e.data),
+            },
+          });
+        } catch {
+          /* postMessage commands still work without the API object */
+        }
+      })
+      .catch(() => {});
+    this._ytTimer = setInterval(() => {
+      if (token !== this._loadToken || !this._ytOn() || sec !== this._yt) return;
+      const pl = sec.player;
+      if (!pl) return;
+      try {
+        const d = typeof pl.getDuration === 'function' ? pl.getDuration() : 0;
+        const t = typeof pl.getCurrentTime === 'function' ? pl.getCurrentTime() : 0;
+        if (Number.isFinite(d) && d > 0) sec.durationMs = d * 1000;
+        if (Number.isFinite(t) && t >= 0) sec.positionMs = t * 1000;
+        this.emit('time');
+        const now = Date.now();
+        if (now - this._lastPosSync > 1000) {
+          this._lastPosSync = now;
+          this._updatePositionState();
+        }
+      } catch {
+        /* noop */
+      }
+    }, 500);
+    this._updateMediaSession(track);
+    this.emit('track', track);
+    this.emit('state');
   }
 
   _isHlsUrl(url) {
@@ -564,6 +776,11 @@ export class Player extends EventTarget {
 
   toggle() {
     if (!this.current) return;
+    if (this._ytOn()) {
+      if (this._yt.playing) this.pause();
+      else this.play();
+      return;
+    }
     if (this._scOn()) {
       if (this._scWidget.playing) this.pause();
       else this.play();
@@ -579,6 +796,13 @@ export class Player extends EventTarget {
 
   play() {
     if (!this.current) return;
+    if (this._ytOn()) {
+      this._ytCommand('playVideo');
+      this._yt.playing = true;
+      this._setPlaybackState('playing');
+      this.emit('state');
+      return;
+    }
     if (this._scOn()) {
       this._postSc('play');
       this._scWidget.playing = true;
@@ -591,6 +815,13 @@ export class Player extends EventTarget {
   }
 
   pause() {
+    if (this._ytOn()) {
+      this._ytCommand('pauseVideo');
+      this._yt.playing = false;
+      this._setPlaybackState('paused');
+      this.emit('state');
+      return;
+    }
     if (this._scOn()) {
       this._postSc('pause');
       this._scWidget.playing = false;
@@ -607,6 +838,7 @@ export class Player extends EventTarget {
     if (res.ended) {
       this.audio.pause();
       this._stopScWidget();
+      this._stopYouTubeEngine();
       try {
         this.audio.currentTime = 0;
       } catch {
@@ -617,7 +849,7 @@ export class Player extends EventTarget {
       return;
     }
     if (res.same) {
-      if (this._scOn()) {
+      if (this._ytOn() || this._scOn()) {
         this.seekTo(0);
         this.play();
         return;
@@ -636,7 +868,7 @@ export class Player extends EventTarget {
 
   prev() {
     if (this.currentTime > 3) {
-      if (this._scOn()) {
+      if (this._ytOn() || this._scOn()) {
         this.seekTo(0);
         return;
       }
@@ -651,7 +883,7 @@ export class Player extends EventTarget {
     const res = prevTrack(this.queue);
     this.queue = res.queue;
     if (res.same) {
-      if (this._scOn()) {
+      if (this._ytOn() || this._scOn()) {
         this.seekTo(0);
         return;
       }
@@ -683,6 +915,12 @@ export class Player extends EventTarget {
     const duration = this.duration;
     if (!duration) return;
     const target = Math.max(0, Math.min(Number(seconds) || 0, duration));
+    if (this._ytOn()) {
+      this._ytCommand('seekTo', [target, true]);
+      this._yt.positionMs = Math.round(target * 1000);
+      this.emit('time');
+      return;
+    }
     if (this._scOn()) {
       const ms = Math.round(target * 1000);
       if (this._postSc('seekTo', ms)) this._scWidget.positionMs = ms;
