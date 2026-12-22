@@ -111,7 +111,12 @@ export function pickYouTubeAudioStream(list, quality = 'data') {
   return pool[0];
 }
 
-async function getJsonWithTimeout(url, fetchImpl, timeoutMs) {
+const AUDIO_RELAYS = [
+  (u) => `https://api.allorigins.win/raw?url=${encodeURIComponent(u)}`,
+  (u) => `https://api.allorigins.win/get?url=${encodeURIComponent(u)}`,
+];
+
+async function getJsonWithTimeout(url, fetchImpl, timeoutMs, unwrap = false) {
   let controller = null;
   let timer = null;
   let signal;
@@ -123,14 +128,47 @@ async function getJsonWithTimeout(url, fetchImpl, timeoutMs) {
   try {
     const res = await fetchImpl(url, { signal, headers: { Accept: 'application/json' } });
     if (!res || !res.ok) throw new Error(`http_${res ? res.status : 0}`);
-    return await res.json();
+    let data = await res.json();
+    if (unwrap && data && typeof data.contents === 'string') {
+      data = JSON.parse(data.contents);
+    }
+    return data;
   } finally {
     if (timer) clearTimeout(timer);
   }
 }
 
-// Resolve an audio-only stream URL for a YouTube video. Tries Invidious instances
-// first (adaptiveFormats), then Piped (/streams audioStreams), bounded by a deadline.
+function raceAll(tasks, runner) {
+  return new Promise((resolve, reject) => {
+    let left = tasks.length;
+    let settled = false;
+    let lastErr = null;
+    if (!left) {
+      reject(new Error('none'));
+      return;
+    }
+    for (const task of tasks) {
+      Promise.resolve()
+        .then(() => runner(task))
+        .then(
+          (value) => {
+            if (settled) return;
+            settled = true;
+            resolve(value);
+          },
+          (err) => {
+            lastErr = err;
+            left -= 1;
+            if (left === 0 && !settled) reject(lastErr || new Error('none'));
+          }
+        );
+    }
+  });
+}
+
+// Resolve an audio-only stream URL for a YouTube video. Runs every Invidious and
+// Piped instance in parallel with a short timeout; if none answers directly (CORS,
+// rate limit) retries the Invidious API through free CORS relays. Bounded overall.
 export async function fetchYouTubeAudioStream(videoId, opts = {}) {
   const id = String(videoId || '').trim();
   if (!id) throw new Error('no_video_id');
@@ -139,42 +177,69 @@ export async function fetchYouTubeAudioStream(videoId, opts = {}) {
     fetchImpl = typeof fetch !== 'undefined' ? fetch : null,
     invidious = INVIDIOUS_INSTANCES,
     piped = PIPED_INSTANCES,
-    deadlineMs = 9000,
-    timeoutMs = 4500,
+    relays = AUDIO_RELAYS,
+    deadlineMs = 5200,
+    timeoutMs = 2200,
   } = opts;
   if (!fetchImpl) throw new Error('fetch_unavailable');
-  const deadline = Date.now() + deadlineMs;
-  const budget = () => Math.max(0, deadline - Date.now());
-  const callTimeout = () => Math.min(timeoutMs, budget());
   const errors = [];
-  let fallback = null;
+  const started = Date.now();
+  const remaining = () => Math.max(800, deadlineMs - (Date.now() - started));
 
+  const pick = (data, base, kind, via) => {
+    const streams = kind === 'piped' ? normalizePipedAudio(data, base) : normalizeInvidiousAudio(data, base);
+    const picked = pickYouTubeAudioStream(streams, quality);
+    if (!picked) throw new Error('no_audio');
+    return { ...picked, source: kind, instance: base, via };
+  };
+
+  // Phase 1: every instance directly, all at once (first usable stream wins).
+  const directTasks = [];
+  for (const base of invidious) directTasks.push({ kind: 'invidious', base, url: invidiousVideoUrl(base, id), via: 'direct' });
+  for (const base of piped) directTasks.push({ kind: 'piped', base, url: pipedStreamsUrl(base, id), via: 'direct' });
+  try {
+    return await raceAll(directTasks, async (task) => {
+      try {
+        const data = await getJsonWithTimeout(task.url, fetchImpl, Math.min(timeoutMs, remaining()));
+        return pick(data, task.base, task.kind, task.via);
+      } catch (err) {
+        errors.push(`${task.base}: ${(err && err.message) || err}`);
+        throw err;
+      }
+    });
+  } catch {
+    /* fall through to relays */
+  }
+
+  // Phase 2: the same Invidious API through free CORS relays (no CORS needed).
+  const relayTasks = [];
   for (const base of invidious) {
-    if (budget() < 500) break;
-    try {
-      const data = await getJsonWithTimeout(invidiousVideoUrl(base, id), fetchImpl, callTimeout());
-      const streams = normalizeInvidiousAudio(data, base);
-      const picked = pickYouTubeAudioStream(streams, quality);
-      if (picked) return { ...picked, source: 'invidious', instance: base };
-      errors.push(`${base}: no_audio`);
-    } catch (err) {
-      errors.push(`${base}: ${(err && err.message) || err}`);
+    for (const relay of relays) {
+      const url = invidiousVideoUrl(base, id);
+      const wrapped = relay(url);
+      relayTasks.push({
+        kind: 'invidious',
+        base,
+        url: wrapped,
+        via: 'relay',
+        unwrap: wrapped.includes('allorigins.win/get'),
+      });
     }
   }
-  for (const base of piped) {
-    if (budget() < 500) break;
-    try {
-      const data = await getJsonWithTimeout(pipedStreamsUrl(base, id), fetchImpl, callTimeout());
-      const streams = normalizePipedAudio(data, base);
-      const picked = pickYouTubeAudioStream(streams, quality);
-      if (picked) return { ...picked, source: 'piped', instance: base };
-      if (streams.length && !fallback) fallback = { ...streams[0], source: 'piped', instance: base };
-      errors.push(`${base}: no_audio`);
-    } catch (err) {
-      errors.push(`${base}: ${(err && err.message) || err}`);
-    }
+  try {
+    return await raceAll(relayTasks, async (task) => {
+      try {
+        const data = await getJsonWithTimeout(task.url, fetchImpl, remaining(), task.unwrap);
+        return pick(data, task.base, task.kind, task.via);
+      } catch (err) {
+        errors.push(`${task.base}(relay): ${(err && err.message) || err}`);
+        throw err;
+      }
+    });
+  } catch {
+    /* fall through */
   }
-  if (fallback) return fallback;
+
   const err = new Error('youtube_audio_unavailable');
   err.errors = errors;
   throw err;
