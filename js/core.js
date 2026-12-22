@@ -193,6 +193,36 @@ export async function requestJson(path, params = {}, opts = {}) {
   throw err;
 }
 
+// Fetch JSON from a public, CORS-friendly endpoint with a hard timeout.
+export async function fetchJson(url, opts = {}) {
+  const {
+    fetchImpl = typeof fetch !== 'undefined' ? fetch : null,
+    timeoutMs = 8000,
+    init = {},
+    signal,
+  } = opts;
+  if (!fetchImpl) throw new Error('fetch_unavailable');
+  let controller = null;
+  let timer = null;
+  let reqSignal = signal;
+  if (!reqSignal && typeof AbortController !== 'undefined') {
+    controller = new AbortController();
+    timer = setTimeout(() => controller.abort(), timeoutMs);
+    reqSignal = controller.signal;
+  }
+  try {
+    const res = await fetchImpl(url, { ...init, signal: reqSignal });
+    if (!res || !res.ok) {
+      const err = new Error(`http_${res ? res.status : 0}`);
+      err.status = res ? res.status : 0;
+      throw err;
+    }
+    return await res.json();
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /* ---------- Display formatting ---------- */
 
 export function formatDuration(seconds) {
@@ -253,6 +283,7 @@ export function normalizeTrack(raw) {
   const duration = Number(raw.duration);
   return {
     id: String(raw.id),
+    source: 'audius',
     title: raw.title || 'بدون عنوان',
     artistId: raw.user && raw.user.id ? String(raw.user.id) : '',
     artist: (raw.user && (raw.user.name || raw.user.handle)) || 'فنان',
@@ -273,6 +304,8 @@ export function normalizePlaylist(raw) {
     : [];
   return {
     id: String(raw.id),
+    source: 'audius',
+    kind: 'playlist',
     name: raw.playlist_name || raw.name || 'قائمة',
     owner: (raw.user && (raw.user.name || raw.user.handle)) || '',
     ownerId: raw.user && raw.user.id ? String(raw.user.id) : '',
@@ -287,6 +320,7 @@ export function normalizeUser(raw) {
   if (!raw || !raw.id) return null;
   return {
     id: String(raw.id),
+    source: 'audius',
     name: raw.name || raw.handle || 'فنان',
     handle: raw.handle || '',
     artwork: raw.profile_picture && typeof raw.profile_picture === 'object' ? raw.profile_picture : null,
