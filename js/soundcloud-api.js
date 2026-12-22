@@ -28,16 +28,20 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-// Free, keyless CORS relays, tried in order. Several so one dead relay never kills search.
+// Free, keyless CORS relays. Live browser trace showed allorigins /get is the one that
+// actually answers (it is slow: 60-85 KB payloads take >5s), while corsproxy.io and
+// cors.lol now return 401 and codetabs/cors.eu.org fail CORS, so those go last with a
+// short timeout. Per-relay timeouts never cut off a response that is still arriving.
 export const SC_PROXIES = [
-  (url) => `https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`,
-  (url) => `https://corsproxy.io/?url=${encodeURIComponent(url)}`,
-  (url) => `https://api.codetabs.com/v1/proxy/?quest=${encodeURIComponent(url)}`,
   (url) => `https://api.allorigins.win/get?url=${encodeURIComponent(url)}`,
+  (url) => `https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`,
+  (url) => `https://api.codetabs.com/v1/proxy/?quest=${encodeURIComponent(url)}`,
+  (url) => `https://corsproxy.io/?url=${encodeURIComponent(url)}`,
   (url) => `https://api.cors.lol/?url=${encodeURIComponent(url)}`,
   (url) => `https://cors.eu.org/${url}`,
   (url) => `https://test.cors.workers.dev/?${url}`,
 ];
+export const SC_PROXY_TIMEOUT_MS = [25000, 12000, 4000, 4000, 4000, 4000, 4000];
 
 function orderedRelayIndexes(maxProxies) {
   return SC_PROXIES.map((_, i) => i)
@@ -84,9 +88,9 @@ export function relayHealthSnapshot() {
 export async function fetchViaProxy(target, opts = {}) {
   const {
     as = 'json',
-    timeoutMs = 5500,
+    timeoutMs = 0,
     fetchImpl = null,
-    rounds = 2,
+    rounds = 1,
     backoffMs = 200,
     sleepImpl = sleep,
     maxProxies = SC_PROXIES.length,
@@ -100,12 +104,15 @@ export async function fetchViaProxy(target, opts = {}) {
     for (const relayIndex of orderedRelayIndexes(maxProxies)) {
       const wrap = SC_PROXIES[relayIndex];
       const url = wrap(target);
+      // Per-relay timeout: allorigins /get gets 25 s so a big payload finishes arriving.
+      const baseTimeout = SC_PROXY_TIMEOUT_MS[relayIndex] || 5000;
+      const attemptTimeout = timeoutMs ? Math.min(baseTimeout, timeoutMs) : baseTimeout;
       let timer = null;
       let controller = null;
       let signal;
       if (typeof AbortController !== 'undefined') {
         controller = new AbortController();
-        timer = setTimeout(() => controller.abort(), timeoutMs);
+        timer = setTimeout(() => controller.abort(), attemptTimeout);
         signal = controller.signal;
       }
       try {
@@ -159,15 +166,18 @@ export async function soundCloudClientId(force = false, opts = {}) {
   if (!force) {
     const cached = readCachedCid();
     if (cached) return cached;
+    // Use the built-in public web id straight away (no extra round-trip before
+    // search). It gets refreshed below only if SoundCloud answers 401/403.
+    return SOUNDCLOUD_DEFAULT_CLIENT_ID;
   }
-  if (!force && clientIdPromise) return clientIdPromise;
+  if (clientIdPromise) return clientIdPromise;
   clientIdPromise = (async () => {
     try {
       const html = await fetchViaProxy('https://soundcloud.com/', {
         as: 'text',
-        timeoutMs: 7000,
+        timeoutMs: 6000,
         rounds: 1,
-        maxProxies: 3,
+        maxProxies: 2,
         fetchImpl: opts.fetchImpl,
       });
       const id = extractSoundCloudClientId(html);
@@ -179,7 +189,6 @@ export async function soundCloudClientId(force = false, opts = {}) {
       /* fall back to the built-in public web client id */
     }
     if (memoryCid) return memoryCid;
-    saveCid(SOUNDCLOUD_DEFAULT_CLIENT_ID);
     return SOUNDCLOUD_DEFAULT_CLIENT_ID;
   })().finally(() => {
     clientIdPromise = null;

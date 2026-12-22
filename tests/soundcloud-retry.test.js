@@ -9,6 +9,7 @@ import {
   soundCloudTranscodingCandidates,
   resolveSoundCloudStream,
   relayHealthSnapshot,
+  SC_PROXY_TIMEOUT_MS,
 } from '../js/soundcloud-api.js';
 
 const CID_HTML = '<script>window.__sc_hydration = [{"hydratable":"apiClient","data":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}];</script>';
@@ -237,23 +238,29 @@ test('searchSoundCloud caches a successful query so the next call is instant', a
 test('relay health ranks a working relay first on the next call', async () => {
   resetSoundCloudApiState();
   const seen = [];
-  let failFirst = true;
+  let failAllOrigins = true;
   const fetchImpl = async (url) => {
     seen.push(url);
     if (url.includes('allorigins')) {
-      if (failFirst) throw new Error('down');
+      if (failAllOrigins) throw new Error('down');
       return response({ ok: 1 });
     }
-    if (url.includes('corsproxy')) return response({ ok: 2 });
+    if (url.includes('codetabs')) return response({ ok: 2 });
     return response('x', { status: 500 });
   };
-  const first = await fetchViaProxy('https://api-v2.soundcloud.com/search/tracks?q=x', { fetchImpl, rounds: 1, maxProxies: 2, timeoutMs: 20 });
+  const first = await fetchViaProxy('https://api-v2.soundcloud.com/search/tracks?q=x', { fetchImpl, maxProxies: 4, rounds: 1, timeoutMs: 20 });
   assert.equal(first.ok, 2);
   const snap = relayHealthSnapshot();
-  assert.ok(snap[1] > snap[0], 'corsproxy gained health over the failing relay');
+  assert.ok(snap[2] > snap[0], 'codetabs gained health over the failing allorigins relays');
 
   seen.length = 0;
-  failFirst = false;
-  await fetchViaProxy('https://api-v2.soundcloud.com/search/tracks?q=x', { fetchImpl, rounds: 1, maxProxies: 2, timeoutMs: 20 });
-  assert.ok(seen[0].includes('corsproxy'), 'healthy relay tried first next time');
+  failAllOrigins = false;
+  await fetchViaProxy('https://api-v2.soundcloud.com/search/tracks?q=x', { fetchImpl, maxProxies: 4, rounds: 1, timeoutMs: 20 });
+  assert.ok(seen[0].includes('codetabs'), 'healthy relay tried first next time');
+});
+
+test('per-relay timeouts give allorigins /get room to finish a slow payload', () => {
+  assert.ok(SC_PROXY_TIMEOUT_MS[0] >= 20000, 'allorigins /get waits ~25s');
+  assert.ok(SC_PROXIES[0]('https://x.test').includes('allorigins.win/get'));
+  assert.ok(SC_PROXY_TIMEOUT_MS.length === SC_PROXIES.length);
 });
