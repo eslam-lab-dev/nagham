@@ -35,7 +35,6 @@ function isAudioOnlyM4a(mime) {
 function bitrateOf(value) {
   const n = Number(value);
   if (Number.isFinite(n) && n > 0) return n;
-  // Piped sometimes puts it in a quality label like "128 kbps".
   const m = /(\d+)\s*k/i.exec(String(value || ''));
   return m ? Number(m[1]) * 1000 : 0;
 }
@@ -83,11 +82,10 @@ export function normalizePipedAudio(payload, base = '') {
   return out;
 }
 
-// Pick the stream for the requested quality. iOS-safe audio/mp4 (m4a AAC) is preferred;
-// other audio-only formats only if no m4a exists.
-//   data     → lowest bitrate (saves the most data; YouTube itag 139 ~48 kbps)
-//   balanced → closest to ~128 kbps (itag 140)
-//   high     → highest bitrate
+// Pick the stream for the requested quality. iOS-safe audio/mp4 (m4a AAC) is preferred.
+//   data     -> lowest bitrate (saves the most data; YouTube itag 139 ~48 kbps)
+//   balanced -> closest to ~128 kbps (itag 140)
+//   high     -> highest bitrate
 export function pickYouTubeAudioStream(list, quality = 'data') {
   const all = Array.isArray(list) ? list.filter((s) => s && s.url) : [];
   if (!all.length) return null;
@@ -109,6 +107,93 @@ export function pickYouTubeAudioStream(list, quality = 'data') {
     return best;
   }
   return pool[0];
+}
+
+// ---- stream URL cache + fastest-instance memo (speed: next track resolves in one call) ----
+const STREAM_CACHE_KEY = 'nagham:yt_streams:v1';
+const BEST_KEY = 'nagham:yt_best:v1';
+const STREAM_TTL = 3 * 3600 * 1000;
+let bestInstance = '';
+
+function loadStore(key) {
+  try {
+    const raw = JSON.parse((typeof localStorage !== 'undefined' && localStorage.getItem(key)) || 'null');
+    return raw && typeof raw === 'object' ? raw : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveStore(key, value) {
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* storage blocked */
+  }
+}
+
+function readBestInstance() {
+  if (bestInstance) return bestInstance;
+  const store = loadStore(BEST_KEY);
+  if (store && typeof store.base === 'string') bestInstance = store.base;
+  return bestInstance;
+}
+
+function rememberBestInstance(base) {
+  if (!base || bestInstance === base) return;
+  bestInstance = base;
+  saveStore(BEST_KEY, { base, at: Date.now() });
+}
+
+function streamStillValid(entry) {
+  if (!entry || !entry.url) return false;
+  const now = Date.now();
+  if (now - (entry.at || 0) > STREAM_TTL) return false;
+  const m = /[?&]expire=(\d+)/.exec(entry.url);
+  if (m) {
+    const exp = Number(m[1]) * 1000;
+    if (Number.isFinite(exp) && exp > 0 && exp - now < 60 * 1000) return false;
+  }
+  return true;
+}
+
+function readCachedStream(videoId, quality) {
+  const store = loadStore(STREAM_CACHE_KEY);
+  const entry = store[`${videoId}:${quality}`];
+  return streamStillValid(entry) ? entry : null;
+}
+
+function writeCachedStream(videoId, quality, stream) {
+  if (!stream || !stream.url) return;
+  const store = loadStore(STREAM_CACHE_KEY);
+  store[`${videoId}:${quality}`] = {
+    url: stream.url,
+    itag: stream.itag || '',
+    bitrate: stream.bitrate || 0,
+    mime: stream.mime || '',
+    source: stream.source || '',
+    instance: stream.instance || '',
+    at: Date.now(),
+  };
+  const keys = Object.keys(store);
+  if (keys.length > 60) {
+    keys
+      .sort((a, b) => (store[a].at || 0) - (store[b].at || 0))
+      .slice(0, keys.length - 60)
+      .forEach((k) => delete store[k]);
+  }
+  saveStore(STREAM_CACHE_KEY, store);
+}
+
+export function clearYouTubeStreamCache() {
+  saveStore(STREAM_CACHE_KEY, {});
+}
+
+// Start resolving a stream early (e.g. first search result) so the tap is instant.
+export function prefetchYouTubeAudioStream(videoId, opts = {}) {
+  const id = String(videoId || '').trim();
+  if (!id) return;
+  fetchYouTubeAudioStream(id, opts).catch(() => {});
 }
 
 const AUDIO_RELAYS = [
@@ -160,7 +245,7 @@ function raceAll(tasks, runner) {
             lastErr = err;
             left -= 1;
             if (left === 0 && !settled) reject(lastErr || new Error('none'));
-          }
+          },
         );
     }
   });
@@ -169,6 +254,8 @@ function raceAll(tasks, runner) {
 // Resolve an audio-only stream URL for a YouTube video. Runs every Invidious and
 // Piped instance in parallel with a short timeout; if none answers directly (CORS,
 // rate limit) retries the Invidious API through free CORS relays. Bounded overall.
+// Results are cached per video + quality, and the winning instance is remembered so
+// the next track resolves in one call.
 export async function fetchYouTubeAudioStream(videoId, opts = {}) {
   const id = String(videoId || '').trim();
   if (!id) throw new Error('no_video_id');
@@ -182,9 +269,28 @@ export async function fetchYouTubeAudioStream(videoId, opts = {}) {
     timeoutMs = 2200,
   } = opts;
   if (!fetchImpl) throw new Error('fetch_unavailable');
+  const useCache = !opts.fetchImpl && !opts.noCache;
+  if (useCache) {
+    const cached = readCachedStream(id, quality);
+    if (cached) return { ...cached, cached: true };
+  }
   const errors = [];
   const started = Date.now();
   const remaining = () => Math.max(800, deadlineMs - (Date.now() - started));
+  const finish = (found) => {
+    if (found && found.instance) rememberBestInstance(found.instance);
+    if (useCache) writeCachedStream(id, quality, found);
+    return found;
+  };
+  const best = readBestInstance();
+  const withBestFirst = (list) => {
+    if (!best) return list;
+    const idx = list.indexOf(best);
+    if (idx <= 0) return list;
+    return [best, ...list.slice(0, idx), ...list.slice(idx + 1)];
+  };
+  const invOrder = withBestFirst(invidious);
+  const pipedOrder = withBestFirst(piped);
 
   const pick = (data, base, kind, via) => {
     const streams = kind === 'piped' ? normalizePipedAudio(data, base) : normalizeInvidiousAudio(data, base);
@@ -195,25 +301,38 @@ export async function fetchYouTubeAudioStream(videoId, opts = {}) {
 
   // Phase 1: every instance directly, all at once (first usable stream wins).
   const directTasks = [];
-  for (const base of invidious) directTasks.push({ kind: 'invidious', base, url: invidiousVideoUrl(base, id), via: 'direct' });
-  for (const base of piped) directTasks.push({ kind: 'piped', base, url: pipedStreamsUrl(base, id), via: 'direct' });
+  for (const base of invOrder) directTasks.push({ kind: 'invidious', base, url: invidiousVideoUrl(base, id), via: 'direct' });
+  for (const base of pipedOrder) directTasks.push({ kind: 'piped', base, url: pipedStreamsUrl(base, id), via: 'direct' });
   try {
-    return await raceAll(directTasks, async (task) => {
-      try {
+    const found = await raceAll(directTasks, async (task) => {
+      const attempt = async () => {
         const data = await getJsonWithTimeout(task.url, fetchImpl, Math.min(timeoutMs, remaining()));
         return pick(data, task.base, task.kind, task.via);
+      };
+      try {
+        return await attempt();
       } catch (err) {
+        // The remembered instance gets one quick retry: it may just have been cold.
+        if (task.base === best) {
+          try {
+            return await attempt();
+          } catch (err2) {
+            errors.push(`${task.base}: ${(err2 && err2.message) || err2}`);
+            throw err2;
+          }
+        }
         errors.push(`${task.base}: ${(err && err.message) || err}`);
         throw err;
       }
     });
+    return finish(found);
   } catch {
     /* fall through to relays */
   }
 
   // Phase 2: the same Invidious API through free CORS relays (no CORS needed).
   const relayTasks = [];
-  for (const base of invidious) {
+  for (const base of invOrder) {
     for (const relay of relays) {
       const url = invidiousVideoUrl(base, id);
       const wrapped = relay(url);
@@ -227,7 +346,7 @@ export async function fetchYouTubeAudioStream(videoId, opts = {}) {
     }
   }
   try {
-    return await raceAll(relayTasks, async (task) => {
+    const found = await raceAll(relayTasks, async (task) => {
       try {
         const data = await getJsonWithTimeout(task.url, fetchImpl, remaining(), task.unwrap);
         return pick(data, task.base, task.kind, task.via);
@@ -236,6 +355,7 @@ export async function fetchYouTubeAudioStream(videoId, opts = {}) {
         throw err;
       }
     });
+    return finish(found);
   } catch {
     /* fall through */
   }
