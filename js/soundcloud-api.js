@@ -22,26 +22,51 @@ let memoryCid = '';
 const relayHealth = [0, 0, 0, 0, 0, 0, 0, 0];
 // Recent successful searches, so a second search for the same words is instant.
 const searchCache = new Map();
+const inflightSearches = new Map();
 const SEARCH_CACHE_TTL = 10 * 60 * 1000;
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-// Free, keyless CORS relays. Live browser trace showed allorigins /get is the one that
-// actually answers (it is slow: 60-85 KB payloads take >5s), while corsproxy.io and
-// cors.lol now return 401 and codetabs/cors.eu.org fail CORS, so those go last with a
-// short timeout. Per-relay timeouts never cut off a response that is still arriving.
+// Free, keyless CORS relays. Live traces: allorigins /raw is now the one that answers
+// (~12 s for a search payload) and /get has started returning 408, so /raw goes first
+// with a long timeout; corsproxy.io and cors.lol return 401 and codetabs/cors.eu.org
+// fail CORS, so they stay last with short timeouts.
 export const SC_PROXIES = [
-  (url) => `https://api.allorigins.win/get?url=${encodeURIComponent(url)}`,
   (url) => `https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`,
+  (url) => `https://api.allorigins.win/get?url=${encodeURIComponent(url)}`,
   (url) => `https://api.codetabs.com/v1/proxy/?quest=${encodeURIComponent(url)}`,
   (url) => `https://corsproxy.io/?url=${encodeURIComponent(url)}`,
   (url) => `https://api.cors.lol/?url=${encodeURIComponent(url)}`,
   (url) => `https://cors.eu.org/${url}`,
   (url) => `https://test.cors.workers.dev/?${url}`,
 ];
-export const SC_PROXY_TIMEOUT_MS = [25000, 12000, 4000, 4000, 4000, 4000, 4000];
+export const SC_PROXY_TIMEOUT_MS = [20000, 12000, 4000, 4000, 4000, 4000, 4000];
+const RELAY_STORE_KEY = 'nagham:sc_relay_health';
+
+function loadRelayHealth() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(RELAY_STORE_KEY) || 'null');
+    if (raw && Array.isArray(raw.scores) && raw.scores.length === relayHealth.length) {
+      for (let i = 0; i < relayHealth.length; i++) {
+        const v = Number(raw.scores[i]);
+        if (Number.isFinite(v)) relayHealth[i] = Math.max(-5, Math.min(5, v));
+      }
+    }
+  } catch {
+    /* storage blocked */
+  }
+}
+loadRelayHealth();
+
+function saveRelayHealth() {
+  try {
+    localStorage.setItem(RELAY_STORE_KEY, JSON.stringify({ scores: relayHealth, at: Date.now() }));
+  } catch {
+    /* storage blocked */
+  }
+}
 
 function orderedRelayIndexes(maxProxies) {
   return SC_PROXIES.map((_, i) => i)
@@ -52,6 +77,7 @@ function orderedRelayIndexes(maxProxies) {
 function markRelay(index, ok) {
   const next = (relayHealth[index] || 0) + (ok ? 1 : -1);
   relayHealth[index] = Math.max(-5, Math.min(5, next));
+  saveRelayHealth();
 }
 
 function readCachedCid() {
@@ -78,6 +104,7 @@ export function resetSoundCloudApiState() {
   memoryCid = '';
   clientIdPromise = null;
   searchCache.clear();
+  inflightSearches.clear();
   for (let i = 0; i < relayHealth.length; i++) relayHealth[i] = 0;
 }
 
@@ -221,13 +248,7 @@ async function scGet(baseUrl, opts = {}) {
   throw new Error('proxy_failed');
 }
 
-export async function searchSoundCloud(query, limit = 20, opts = {}) {
-  const q = String(query || '').trim();
-  if (!q) return [];
-  if (!opts.force) {
-    const hit = searchCache.get(q);
-    if (hit && Date.now() - hit.at < SEARCH_CACHE_TTL) return hit.tracks.slice(0, limit);
-  }
+async function fetchSearchSoundCloud(q, limit, opts) {
   const base = soundCloudSearchUrl(q, { clientId: '__', limit });
   let lastErr = null;
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -237,7 +258,7 @@ export async function searchSoundCloud(query, limit = 20, opts = {}) {
       if (collection) {
         const tracks = collection.map(normalizeSoundCloudTrack).filter(Boolean);
         searchCache.set(q, { at: Date.now(), tracks });
-        return tracks.slice(0, limit);
+        return tracks;
       }
       lastErr = new Error('bad_response');
     } catch (err) {
@@ -250,6 +271,40 @@ export async function searchSoundCloud(query, limit = 20, opts = {}) {
     }
   }
   throw lastErr || new Error('soundcloud_search_failed');
+}
+
+export async function searchSoundCloud(query, limit = 20, opts = {}) {
+  const q = String(query || '').trim();
+  if (!q) return [];
+  if (!opts.force) {
+    const hit = searchCache.get(q);
+    if (hit && Date.now() - hit.at < SEARCH_CACHE_TTL) return hit.tracks.slice(0, limit);
+    // Same query already on its way (e.g. started as a prefetch): share that request.
+    const pending = inflightSearches.get(q);
+    if (pending) {
+      const tracks = await pending;
+      return tracks.slice(0, limit);
+    }
+  }
+  const p = fetchSearchSoundCloud(q, limit, opts);
+  inflightSearches.set(q, p);
+  try {
+    const tracks = await p;
+    return tracks.slice(0, limit);
+  } finally {
+    if (inflightSearches.get(q) === p) inflightSearches.delete(q);
+  }
+}
+
+// Start a SoundCloud search early (as the user types) so the slow free relay has a
+// head start; the real search reuses the same in-flight request or the cache.
+export function prefetchSoundCloud(query, limit = 12) {
+  const q = String(query || '').trim();
+  if (!q || q.length < 2) return;
+  const hit = searchCache.get(q);
+  if (hit && Date.now() - hit.at < SEARCH_CACHE_TTL) return;
+  if (inflightSearches.has(q)) return;
+  searchSoundCloud(q, limit).catch(() => {});
 }
 
 // Every transcoding worth trying for this track, best first: progressive MP3 (direct
