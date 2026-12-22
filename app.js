@@ -1,4 +1,4 @@
-// app.js — نغم UI: tabs, home, search, library, pages, soundcloud, now playing.
+// app.js — SHO-fy UI: tabs, home, search, library, pages, soundcloud, now playing.
 
 import {
   artworkUrl,
@@ -29,7 +29,7 @@ const TABS = ['home', 'search', 'library'];
 const HOME_CACHE_KEY = 'nagham:home:v3';
 const SETTINGS_KEY = 'nagham:settings:v1';
 const THEMES = [
-  ['glass', 'نغم الزجاجي'],
+  ['glass', 'SHO-fy الزجاجي'],
   ['spotify', 'سبوتيفاي'],
   ['anghami', 'أنغامي'],
   ['midnight', 'أزرق ليلي'],
@@ -1285,7 +1285,7 @@ function updateNowPlaying(track) {
   $('#npBg').style.backgroundImage = bg ? `url("${bg.replace(/"/g, '%22')}")` : '';
   $('#npTitle').textContent = track.title;
   $('#npArtist').textContent = track.artist;
-  document.title = `${track.title} — ${track.artist} · نغم`;
+  document.title = `${track.title} — ${track.artist} · SHO-fy`;
   updateNpLike();
   updateNpQueue();
   updateScrub();
@@ -1496,7 +1496,7 @@ function openSettingsSheet() {
       <p class="set-note">الجودة الأعلى بتتطبق بس لو التراك فيه نسخة أعلى متاحة.</p>
     </div>
     <div class="set-block">
-      <div class="set-title">مصادر نغم</div>
+      <div class="set-title">مصادر SHO-fy</div>
       <p class="set-note">بحث واحد لكل حاجة: أوديوس · آيتونز (٣٠ ثانية) · راديو مباشر · أرشيف الإنترنت · ساوند كلاود · يوتيوب.</p>
     </div>`;
   backdrop.hidden = false;
