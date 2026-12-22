@@ -5,6 +5,8 @@ export const AUDIUS_API = 'https://api.audius.co';
 export const AUDIUS_FALLBACK_NODES = [AUDIUS_API];
 export const APP_NAME = 'nagham';
 export const ARTWORK_SIZES = ['150x150', '480x480', '1000x1000'];
+// SoundCloud Widget events we subscribe to (via postMessage addEventListener).
+export const SC_WIDGET_EVENTS = ['ready', 'play', 'pause', 'finish', 'playProgress', 'seek', 'error'];
 
 /* ---------- URLs ---------- */
 
