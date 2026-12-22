@@ -10,8 +10,30 @@ import {
   APP_NAME,
 } from './core.js';
 import { streamCandidates, ensureNodes } from './audius.js';
+import { resolveSoundCloudUrl } from './soundcloud-api.js';
 
 const AUDIUS_HOST = 'https://api.audius.co';
+const HLS_CDN = 'https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js';
+const SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=';
+
+let hlsPromise = null;
+function loadHlsJs() {
+  if (typeof window === 'undefined') return Promise.resolve(null);
+  if (window.Hls) return Promise.resolve(window.Hls);
+  if (hlsPromise) return hlsPromise;
+  hlsPromise = new Promise((resolve) => {
+    const script = document.createElement('script');
+    script.src = HLS_CDN;
+    script.async = true;
+    script.onload = () => resolve(window.Hls || null);
+    script.onerror = () => {
+      hlsPromise = null;
+      resolve(null);
+    };
+    document.head.appendChild(script);
+  });
+  return hlsPromise;
+}
 
 export class Player extends EventTarget {
   constructor(audio) {
@@ -25,6 +47,9 @@ export class Player extends EventTarget {
     this.errorStreak = 0;
     this._lastPosSync = 0;
     this._seeking = false;
+    this._loadToken = 0;
+    this._hls = null;
+    this.quality = 'balanced';
 
     audio.preload = 'metadata';
     audio.setAttribute('playsinline', '');
@@ -35,6 +60,21 @@ export class Player extends EventTarget {
 
   emit(type, detail) {
     this.dispatchEvent(new CustomEvent(type, { detail }));
+  }
+
+  setQuality(quality) {
+    this.quality = quality || 'balanced';
+  }
+
+  _destroyHls() {
+    if (this._hls) {
+      try {
+        this._hls.destroy();
+      } catch {
+        /* noop */
+      }
+      this._hls = null;
+    }
   }
 
   _bindAudio() {
@@ -121,25 +161,154 @@ export class Player extends EventTarget {
     const track = this.queue.tracks[index];
     if (!track) return;
     this.current = track;
-    this.candidates = streamCandidates(track.id);
+    this._loadToken += 1;
+    const token = this._loadToken;
+    this._destroyHls();
+
+    // SoundCloud tracks resolve a short-lived signed stream URL on demand.
+    if (track.source === 'soundcloud' && !track.streamUrl) {
+      this.candidates = [];
+      this.candidateIndex = 0;
+      this.isBuffering = true;
+      const a = this.audio;
+      // Unlock the media element inside the tap gesture (iOS autoplay policy).
+      try {
+        if (!a.getAttribute('src')) {
+          a.src = SILENT_WAV;
+          const p = a.play();
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        }
+      } catch {
+        /* noop */
+      }
+      this._updateMediaSession(track);
+      this.emit('track', track);
+      this.emit('state');
+      resolveSoundCloudUrl(track, this.quality)
+        .then((res) => {
+          if (token !== this._loadToken) return;
+          this.candidates = [res.url];
+          this._playResolved(res.url, autoplay, token);
+        })
+        .catch(() => {
+          if (token !== this._loadToken) return;
+          this.isBuffering = false;
+          this.emit('state');
+          this.emit('toast', 'تعذّر تشغيل الأغنية من ساوند كلاود');
+          this._onTrackFailed();
+        });
+      return;
+    }
+
+    const direct = [];
+    if (Array.isArray(track.streamUrls)) {
+      for (const u of track.streamUrls) if (typeof u === 'string' && u) direct.push(u);
+    }
+    if (track.streamUrl && !direct.includes(track.streamUrl)) direct.push(track.streamUrl);
+    // Audius tracks have no direct URL: build node stream candidates. Other sources
+    // (iTunes previews, archive.org mp3s, radio streams) carry their own stream URL.
+    this.candidates = direct.length ? direct : streamCandidates(track.id);
     if (!this.candidates.length) this.candidates = [streamUrlFor(track.id, AUDIUS_HOST)];
     this.candidateIndex = 0;
     this.isBuffering = false;
 
     const a = this.audio;
-    a.src = this.candidates[0];
-    a.load();
-    if (autoplay) {
-      const p = a.play();
-      if (p && typeof p.catch === 'function') p.catch(() => this.emit('state'));
+    if (this._isHlsUrl(this.candidates[0]) && !this._nativeHls()) {
+      this._playResolved(this.candidates[0], autoplay, token);
+    } else {
+      a.src = this.candidates[0];
+      a.load();
+      if (autoplay) {
+        const p = a.play();
+        if (p && typeof p.catch === 'function') p.catch(() => this.emit('state'));
+      }
     }
     this._updateMediaSession(track);
     this.emit('track', track);
     this.emit('state');
   }
 
+  _isHlsUrl(url) {
+    return /\.m3u8(\?|#|$)/i.test(String(url || ''));
+  }
+
+  _nativeHls() {
+    try {
+      return !!this.audio.canPlayType('application/vnd.apple.mpegurl');
+    } catch {
+      return false;
+    }
+  }
+
+  // Play a resolved stream URL, attaching hls.js when the browser lacks native HLS.
+  _playResolved(url, autoplay, token) {
+    const a = this.audio;
+    const start = () => {
+      if (token !== this._loadToken) return;
+      a.load();
+      if (autoplay) {
+        const p = a.play();
+        if (p && typeof p.catch === 'function') p.catch(() => this.emit('state'));
+      }
+    };
+    if (!this._isHlsUrl(url) || this._nativeHls()) {
+      a.src = url;
+      start();
+      return;
+    }
+    loadHlsJs()
+      .then((Hls) => {
+        if (token !== this._loadToken) return;
+        if (!Hls || !Hls.isSupported()) throw new Error('hls_unsupported');
+        this._destroyHls();
+        return new Promise((resolve, reject) => {
+          const hls = new Hls({ maxBufferLength: 30, enableWorker: true });
+          this._hls = hls;
+          let settled = false;
+          hls.on(Hls.Events.MANIFEST_PARSED, () => {
+            if (settled) return;
+            settled = true;
+            resolve();
+          });
+          hls.on(Hls.Events.ERROR, (_evt, data) => {
+            if (!data || !data.fatal) return;
+            if (settled) {
+              if (token === this._loadToken) this._onAudioError();
+            } else {
+              settled = true;
+              reject(new Error('hls_error'));
+            }
+          });
+          hls.loadSource(url);
+          hls.attachMedia(a);
+        }).then(start);
+      })
+      .catch(() => {
+        if (token !== this._loadToken) return;
+        this.isBuffering = false;
+        this.emit('state');
+        this.emit('toast', 'تعذّر تشغيل الأغنية دي');
+        this._onTrackFailed();
+      });
+  }
+
+  _onTrackFailed() {
+    if (!this.current) return;
+    if (this.current.isLive) return;
+    this.errorStreak += 1;
+    const total = Math.max(1, this.queue.tracks.length);
+    if (this.errorStreak >= total) {
+      this.audio.pause();
+      this.emit('state');
+      this.emit('toast', 'تعذر تشغيل الأغنية، جرّب حاجة تانية');
+      return;
+    }
+    this.next({ manual: false });
+  }
+
   _onAudioError() {
     if (!this.current) return;
+    this._destroyHls();
     // Try the next Audius node for the same track first.
     if (this.candidateIndex + 1 < this.candidates.length) {
       this.candidateIndex += 1;
@@ -148,6 +317,13 @@ export class Player extends EventTarget {
       a.load();
       const p = a.play();
       if (p && typeof p.catch === 'function') p.catch(() => {});
+      return;
+    }
+    // A live stream that will not start should stop cleanly instead of skipping stations.
+    if (this.current.isLive) {
+      this.audio.pause();
+      this.emit('state');
+      this.emit('toast', 'تعذّر تشغيل البث المباشر، جرّب محطة تانية');
       return;
     }
     // Every node failed for this track: move on.
