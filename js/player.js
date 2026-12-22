@@ -7,10 +7,11 @@ import {
   nextTrack,
   prevTrack,
   streamUrlFor,
+  soundCloudWidgetUrl,
+  soundCloudWidgetTarget,
   APP_NAME,
 } from './core.js';
 import { streamCandidates, ensureNodes } from './audius.js';
-import { resolveSoundCloudStream, soundCloudTranscodingCandidates } from './soundcloud-api.js';
 
 const AUDIUS_HOST = 'https://api.audius.co';
 const HLS_CDN = 'https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js';
@@ -51,7 +52,11 @@ export class Player extends EventTarget {
     this._hls = null;
     this._scFallback = null;
     this._lastError = '';
+    this._scFrame = null;
+    this._scWidget = null;
+    this._scAutoplay = false;
     this.quality = 'balanced';
+    this._bindScMessages();
 
     audio.preload = 'metadata';
     audio.setAttribute('playsinline', '');
@@ -119,17 +124,28 @@ export class Player extends EventTarget {
     a.addEventListener('error', () => this._onAudioError());
   }
 
+  _scOn() {
+    return !!(this._scWidget && this._scWidget.active);
+  }
+
   get playing() {
+    if (this._scOn()) return !!this._scWidget.playing;
     return !!this.current && !this.audio.paused && !this.audio.ended;
   }
 
   get duration() {
+    if (this._scOn()) {
+      const ms = this._scWidget.durationMs;
+      if (ms > 0) return ms / 1000;
+      return this.current && this.current.duration ? this.current.duration : 0;
+    }
     const d = this.audio.duration;
     if (Number.isFinite(d) && d > 0) return d;
     return this.current && this.current.duration ? this.current.duration : 0;
   }
 
   get currentTime() {
+    if (this._scOn()) return (this._scWidget.positionMs || 0) / 1000;
     return Number.isFinite(this.audio.currentTime) ? this.audio.currentTime : 0;
   }
 
@@ -168,55 +184,13 @@ export class Player extends EventTarget {
     this._destroyHls();
     this._scFallback = null;
 
-    // SoundCloud tracks resolve a short-lived signed stream URL on demand.
+    // SoundCloud plays through the official SoundCloud Widget iframe, served from
+    // soundcloud.com itself (no CORS relay at all): the widget handles the stream.
     if (track.source === 'soundcloud' && !track.streamUrl) {
-      this.candidates = [];
-      this.candidateIndex = 0;
-      this.isBuffering = true;
-      this._scFallback = null;
-      this._lastError = '';
-      const a = this.audio;
-      // Re-arm the media element inside the tap gesture every time: iOS Safari only
-      // lets the element play later if it was started during the user's tap, and the
-      // signed stream URL arrives asynchronously.
-      try {
-        a.src = SILENT_WAV;
-        const p = a.play();
-        if (p && typeof p.catch === 'function') p.catch(() => {});
-      } catch {
-        /* noop */
-      }
-      this._updateMediaSession(track);
-      this.emit('track', track);
-      this.emit('state');
-      const transcodings = soundCloudTranscodingCandidates(track, this.quality);
-      if (!transcodings.length) {
-        this._failSoundCloud(token, 'no_transcoding');
-        return;
-      }
-      const tryResolve = (i) => {
-        if (token !== this._loadToken) return;
-        if (i >= transcodings.length) {
-          this._failSoundCloud(token, this._lastError || 'resolve_failed');
-          return;
-        }
-        resolveSoundCloudStream(track, transcodings[i])
-          .then((res) => {
-            if (token !== this._loadToken) return;
-            this.candidates = [res.url];
-            this.candidateIndex = 0;
-            this._scFallback = () => tryResolve(i + 1);
-            this._playResolved(res.url, autoplay, token);
-          })
-          .catch((err) => {
-            if (token !== this._loadToken) return;
-            this._lastError = (err && err.message) || 'resolve_failed';
-            tryResolve(i + 1);
-          });
-      };
-      tryResolve(0);
+      this._loadSoundCloudWidget(track, autoplay, token);
       return;
     }
+    this._stopScWidget();
 
     const direct = [];
     if (Array.isArray(track.streamUrls)) {
@@ -244,6 +218,148 @@ export class Player extends EventTarget {
     this._updateMediaSession(track);
     this.emit('track', track);
     this.emit('state');
+  }
+
+  _ensureScFrame() {
+    if (this._scFrame) return this._scFrame;
+    const f = document.createElement('iframe');
+    f.id = 'scEngine';
+    f.title = 'SoundCloud';
+    f.setAttribute('allow', 'autoplay; encrypted-media');
+    f.setAttribute('scrolling', 'no');
+    f.setAttribute('frameborder', '0');
+    f.style.cssText = 'position:fixed;left:-420px;top:0;width:320px;height:166px;border:0;opacity:0.01;pointer-events:none;';
+    document.body.appendChild(f);
+    this._scFrame = f;
+    return f;
+  }
+
+  _postSc(method, value) {
+    const f = this._scFrame;
+    if (!f || !f.contentWindow) return false;
+    try {
+      const payload = value === undefined ? { method } : { method, value };
+      f.contentWindow.postMessage(JSON.stringify(payload), '*');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  _bindScMessages() {
+    if (typeof window === 'undefined') return;
+    window.addEventListener('message', (e) => {
+      const f = this._scFrame;
+      if (!f || !e || e.source !== f.contentWindow) return;
+      let data = e.data;
+      if (typeof data === 'string') {
+        try {
+          data = JSON.parse(data);
+        } catch {
+          return;
+        }
+      }
+      if (!data || typeof data !== 'object' || !data.method) return;
+      const sec = this._scWidget;
+      if (!sec || !sec.active) return;
+      switch (data.method) {
+        case 'ready':
+          sec.ready = true;
+          this.isBuffering = false;
+          if (this._scAutoplay) this._postSc('play');
+          this.emit('state');
+          break;
+        case 'play':
+          sec.playing = true;
+          sec.ready = true;
+          this.isBuffering = false;
+          this.errorStreak = 0;
+          this._setPlaybackState('playing');
+          this.emit('state');
+          break;
+        case 'pause':
+          sec.playing = false;
+          this._setPlaybackState('paused');
+          this.emit('state');
+          break;
+        case 'finish':
+          sec.playing = false;
+          this.emit('state');
+          if (sec.token === this._loadToken) this.next({ manual: false });
+          break;
+        case 'playProgress': {
+          const v = data.value || {};
+          if (Number.isFinite(v.currentPosition)) sec.positionMs = v.currentPosition;
+          if (Number.isFinite(v.duration) && v.duration > 0) sec.durationMs = v.duration;
+          sec.playing = true;
+          this.emit('time');
+          const now = Date.now();
+          if (now - this._lastPosSync > 1000) {
+            this._lastPosSync = now;
+            this._updatePositionState();
+          }
+          break;
+        }
+        case 'buffer':
+        case 'loadingProgress':
+          this.isBuffering = true;
+          this.emit('state');
+          break;
+        default:
+          break;
+      }
+    });
+  }
+
+  _loadSoundCloudWidget(track, autoplay, token) {
+    this._destroyHls();
+    try {
+      this.audio.pause();
+    } catch {
+      /* noop */
+    }
+    this.candidates = [];
+    this.candidateIndex = 0;
+    this._scFallback = null;
+    const target = soundCloudWidgetTarget(track);
+    if (!target) {
+      this._failSoundCloud(token, 'no_widget_url');
+      return;
+    }
+    const frame = this._ensureScFrame();
+    this._scWidget = {
+      active: true,
+      ready: false,
+      playing: false,
+      positionMs: 0,
+      durationMs: (track.duration || 0) * 1000,
+      token,
+    };
+    this._scAutoplay = !!autoplay;
+    this.isBuffering = true;
+    // Set src synchronously inside the user's tap so iOS Safari starts playback.
+    frame.src = soundCloudWidgetUrl(target);
+    this._updateMediaSession(track);
+    this.emit('track', track);
+    this.emit('state');
+  }
+
+  _stopScWidget() {
+    if (!this._scFrame && !this._scWidget) return;
+    this._scWidget = null;
+    this.isBuffering = false;
+    if (this._scFrame) {
+      try {
+        this._postSc('pause');
+      } catch {
+        /* noop */
+      }
+      try {
+        this._scFrame.src = 'about:blank';
+      } catch {
+        /* noop */
+      }
+    }
   }
 
   _isHlsUrl(url) {
@@ -274,6 +390,8 @@ export class Player extends EventTarget {
     if (c === 'no_stream_url') return 'ساوند كلاود مرجّعش رابط تشغيل';
     if (c === 'no_transcoding') return 'التراك ده مفيهوش نسخة قابلة للتشغيل';
     if (c === 'hls_unsupported') return 'المتصفح مش عارف يشغّل الصيغة دي';
+    if (c === 'no_widget_url') return 'مفيش رابط للتراك ده';
+    if (c === 'widget_error') return 'ساوند كلاود مش قادر يشغّل التراك ده';
     if (c === 'notAllowed') return 'اضغط تشغيل تاني (المتصفح منع التشغيل التلقائي)';
     return c ? `حصلت مشكلة (${c})` : 'حصلت مشكلة';
   }
@@ -282,6 +400,7 @@ export class Player extends EventTarget {
     if (token !== this._loadToken) return;
     this.isBuffering = false;
     this._scFallback = null;
+    if (this._scWidget) this._scWidget.playing = false;
     this.emit('state');
     this.emit('toast', `تعذّر تشغيل الأغنية من ساوند كلاود: ${this._soundCloudErrorText(code || this._lastError)}`);
     this._onTrackFailed();
@@ -405,6 +524,11 @@ export class Player extends EventTarget {
 
   toggle() {
     if (!this.current) return;
+    if (this._scOn()) {
+      if (this._scWidget.playing) this.pause();
+      else this.play();
+      return;
+    }
     if (this.audio.paused || this.audio.ended) {
       const p = this.audio.play();
       if (p && typeof p.catch === 'function') p.catch(() => {});
@@ -415,11 +539,25 @@ export class Player extends EventTarget {
 
   play() {
     if (!this.current) return;
+    if (this._scOn()) {
+      this._postSc('play');
+      this._scWidget.playing = true;
+      this._setPlaybackState('playing');
+      this.emit('state');
+      return;
+    }
     const p = this.audio.play();
     if (p && typeof p.catch === 'function') p.catch(() => {});
   }
 
   pause() {
+    if (this._scOn()) {
+      this._postSc('pause');
+      this._scWidget.playing = false;
+      this._setPlaybackState('paused');
+      this.emit('state');
+      return;
+    }
     this.audio.pause();
   }
 
@@ -428,6 +566,7 @@ export class Player extends EventTarget {
     this.queue = res.queue;
     if (res.ended) {
       this.audio.pause();
+      this._stopScWidget();
       try {
         this.audio.currentTime = 0;
       } catch {
@@ -438,6 +577,11 @@ export class Player extends EventTarget {
       return;
     }
     if (res.same) {
+      if (this._scOn()) {
+        this.seekTo(0);
+        this.play();
+        return;
+      }
       try {
         this.audio.currentTime = 0;
       } catch {
@@ -452,6 +596,10 @@ export class Player extends EventTarget {
 
   prev() {
     if (this.currentTime > 3) {
+      if (this._scOn()) {
+        this.seekTo(0);
+        return;
+      }
       try {
         this.audio.currentTime = 0;
       } catch {
@@ -463,6 +611,10 @@ export class Player extends EventTarget {
     const res = prevTrack(this.queue);
     this.queue = res.queue;
     if (res.same) {
+      if (this._scOn()) {
+        this.seekTo(0);
+        return;
+      }
       try {
         this.audio.currentTime = 0;
       } catch {
@@ -491,6 +643,12 @@ export class Player extends EventTarget {
     const duration = this.duration;
     if (!duration) return;
     const target = Math.max(0, Math.min(Number(seconds) || 0, duration));
+    if (this._scOn()) {
+      const ms = Math.round(target * 1000);
+      if (this._postSc('seekTo', ms)) this._scWidget.positionMs = ms;
+      this.emit('time');
+      return;
+    }
     try {
       this.audio.currentTime = target;
     } catch {
