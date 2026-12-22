@@ -38,7 +38,6 @@ const QUALITIES = [
   ['data', 'موفر ~96'],
   ['balanced', 'متوازن ~128'],
   ['high', 'عالي ~160'],
-  ['high', 'عالي ~160'],
 ];
 const SC_HOME_QUERY = 'عمرو دياب';
 const SEARCH_SOURCE_KEY = 'nagham:search_source';
