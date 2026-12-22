@@ -227,3 +227,24 @@
   line-height: 1.5;
   opacity: 0.6;
 }
+
+/* Header: SHO-fy logo mark + wordmark */
+.brand-mark {
+  background: transparent;
+  box-shadow: 0 6px 18px rgba(34, 197, 94, 0.28);
+  overflow: hidden;
+}
+
+.brand-mark img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.brand-name {
+  background: linear-gradient(120deg, #ffffff 20%, #d1fae5 55%, #86efac 90%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}

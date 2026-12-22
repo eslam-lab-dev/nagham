@@ -1,6 +1,6 @@
 {
-  "name": "نغم — مشغل موسيقى",
-  "short_name": "نغم",
+  "name": "SHO-fy — مشغل موسيقى",
+  "short_name": "SHO-fy",
   "description": "مشغل موسيقى سريع بتصميم زجاجي عصري: أغاني رائجة وقوائم ومفضلة وتشغيل من غير تحميل.",
   "lang": "ar",
   "dir": "rtl",
@@ -30,12 +30,6 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
-    },
-    {
-      "src": "icons/icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any"
     }
   ]
 }

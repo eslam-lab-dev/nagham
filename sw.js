@@ -1,6 +1,6 @@
-// sw.js — Nagham service worker: offline app shell, network-first for API.
+// sw.js — SHO-fy service worker: offline app shell, network-first for API.
 
-const VERSION = 'nagham-v9';
+const VERSION = 'nagham-v10';
 const SHELL = [
   './',
   './index.html',
@@ -23,7 +23,9 @@ const SHELL = [
   './js/youtube-stream.js',
   './js/icons.js',
   './manifest.webmanifest',
-  './icons/icon.svg',
+  './icons/favicon.ico',
+  './icons/favicon-32.png',
+  './icons/logo-mark.png',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png',
