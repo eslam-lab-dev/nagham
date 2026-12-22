@@ -91,8 +91,17 @@
         <div class="sc-hero glass-panel">
           <div class="sc-orb yt-orb" aria-hidden="true"><span data-icon="youtube"></span></div>
           <h2>يوتيوب</h2>
-          <p>الصق رابط فيديو أو قائمة من YouTube وشغّلها هنا عبر المشغل الرسمي المجاني بدون مفاتيح.</p>
+          <p>ابحث في يوتيوب أو الصق رابط فيديو أو قائمة، وشغّل هنا عبر المشغل الرسمي المجاني بدون مفاتيح.</p>
         </div>
+        <div class="sc-search-wrap">
+          <div class="search-box glass-field">
+            <span class="search-ic" aria-hidden="true"><span data-icon="search"></span></span>
+            <input id="ytSearchInput" type="search" inputmode="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ابحث في يوتيوب…" aria-label="بحث في يوتيوب">
+            <button id="ytSearchClear" class="search-clear" type="button" data-action="yt-search-clear" aria-label="مسح البحث" hidden><span data-icon="close"></span></button>
+          </div>
+        </div>
+        <div id="ytSearchBody" class="sc-search-body"></div>
+        <div class="sc-or">أو الصق رابط مباشر</div>
         <form id="ytForm" class="sc-form glass-field" autocomplete="off">
           <input id="ytInput" type="url" inputmode="url" enterkeyhint="go" placeholder="https://www.youtube.com/watch?v=…" aria-label="رابط يوتيوب" spellcheck="false">
           <button class="btn-primary" type="submit">تشغيل</button>
@@ -111,7 +120,7 @@
           <a id="ytOpen" class="btn-glass sc-open" href="#" target="_blank" rel="noopener" hidden>افتح على يوتيوب</a>
           <p class="sc-hint" id="ytHint"></p>
         </div>
-        <p class="sc-note">البحث العام في يوتيوب يحتاج مفتاح YouTube Data API وحصة مدفوعة، فمفيش بحث مباشر من غير مفتاح — نغم بتشغّل روابط فيديوهات وقوائم يوتيوب عبر المشغل الرسمي المجاني.</p>
+        <p class="sc-note">البحث في يوتيوب بيستخدم واجهات عامة مجانية بدون أي مفاتيح (Invidious/Piped) وبيرجع نتايج حقيقية، والتشغيل جوه مشغل يوتيوب الرسمي. النتايج كمان بتظهر في تبويب البحث الرئيسي.</p>
       </section>
 
       <section id="view-page" class="view view-page" aria-label="صفحة" hidden></section>
@@ -190,7 +199,7 @@
     <div id="toast" class="toast glass-bar" role="status" aria-live="polite" hidden></div>
   </div>
 
-  <video id="audio" class="engine-el" preload="metadata" playsinline webkit-playsinline aria-hidden="true" tabindex="-1"></video>
+  <audio id="audio" class="engine-el" preload="metadata" playsinline aria-hidden="true" tabindex="-1"></audio>
 
   <script type="module" src="./app.js"></script>
 </body>
