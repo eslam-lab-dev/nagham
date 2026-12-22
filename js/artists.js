@@ -1,5 +1,5 @@
 // js/artists.js — «الفنانين اللي بتحبهم»: curated artists, liked/disliked prefs,
-// artist artwork (iTunes song art, free, no key) and cached artist songs (YouTube).
+// artist artwork (YouTube thumbnails, free, no key) and cached artist songs (YouTube).
 
 import { searchYouTube } from './youtube-search.js';
 
@@ -27,7 +27,7 @@ export const FEATURED_ARTISTS = [
 ];
 
 const PREFS_KEY = 'nagham:fav_artists:v1';
-const ART_KEY = 'nagham:artist_art:v1';
+const ART_KEY = 'nagham:artist_art:v2';
 const SONGS_KEY = 'nagham:artist_songs:v1';
 const ART_TTL = 30 * 24 * 3600 * 1000;
 const SONGS_TTL = 6 * 3600 * 1000;
@@ -72,25 +72,45 @@ export function artistQuery(artist) {
   return `${artist.query || artist.name} أغاني`;
 }
 
-// Cached artwork for an artist: iTunes' own song art for the artist (free, CORS ok).
+// Cached artwork for an artist: the thumbnail of the artist's top YouTube video
+// (free, keyless, CORS-friendly image host). Reuses cached artist songs when we have
+// them so no extra search is needed.
+function youTubeThumb(videoId) {
+  const id = String(videoId || '').trim();
+  if (!/^[A-Za-z0-9_-]{11}$/.test(id)) return '';
+  return `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
+}
+
 export async function artistArtwork(name, opts = {}) {
   const key = String(name || '').trim();
   if (!key) return '';
+  const artist = FEATURED_ARTISTS.find((a) => a.name === key || a.query === key) || { id: 'q:' + key, name: key, query: key };
   const store = readJson(ART_KEY, {});
   const hit = store[key];
   if (!opts.force && hit && hit.url && Date.now() - (hit.at || 0) < ART_TTL) return hit.url;
-  try {
-    const url = `https://itunes.apple.com/search?term=${encodeURIComponent(key)}&entity=song&limit=1&country=eg`;
-    const fetchImpl = opts.fetchImpl || fetch;
-    const res = await fetchImpl(url);
-    if (!res.ok) throw new Error('http');
-    const data = await res.json();
-    const row = data && Array.isArray(data.results) ? data.results[0] : null;
-    const art = row && row.artworkUrl100 ? String(row.artworkUrl100).replace('100x100bb', '600x600bb') : '';
-    if (art) {
-      store[key] = { url: art, at: Date.now() };
+
+  // 1) Reuse already-cached songs for this artist.
+  const songs = readJson(SONGS_KEY, {});
+  const songHit = songs[artist.id];
+  if (songHit && Array.isArray(songHit.tracks) && songHit.tracks.length) {
+    const vid = songHit.tracks.find((t) => t && t.youtube && t.youtube.videoId);
+    const url = vid ? youTubeThumb(vid.youtube.videoId) : '';
+    if (url) {
+      store[key] = { url, at: Date.now() };
       writeJson(ART_KEY, store);
-      return art;
+      return url;
+    }
+  }
+
+  // 2) Otherwise ask the same keyless YouTube search for the artist's top video.
+  try {
+    const list = await searchYouTube(artistQuery(artist), 3, { deadlineMs: opts.deadlineMs || 6500 });
+    const vid = (list || []).find((t) => t && t.youtube && t.youtube.videoId);
+    const url = vid ? youTubeThumb(vid.youtube.videoId) : '';
+    if (url) {
+      store[key] = { url, at: Date.now() };
+      writeJson(ART_KEY, store);
+      return url;
     }
   } catch {
     /* no art */
