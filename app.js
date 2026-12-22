@@ -101,7 +101,7 @@ const state = {
   favArtists: artists.loadArtistPrefs(),
   artistArt: {},
   artistSongs: new Map(),
-  likedSongs: { status: 'idle', tracks: [] },
+  likedSongs: { status: 'idle', tracks: [], key: '' },
   search: { query: '', results: null, source: loadSearchSource() },
   sc: { status: 'idle' },
   yt: { status: 'idle' },
@@ -268,10 +268,11 @@ function likedRowHtml() {
     }
     return '';
   }
-  const key = registerList(tracks, 'home-liked-artists');
+  const top = tracks.slice(0, 8);
+  const key = registerList(top, 'home-liked-artists');
   return `<section class="section">
     <div class="section-head"><h2>لك</h2><span class="section-sub">أغاني الفنانين اللي بتحبهم</span></div>
-    ${trackListHtml(tracks, key)}
+    ${trackListHtml(top, key)}
   </section>`;
 }
 
@@ -332,6 +333,7 @@ function writeHomeCache() {
 
 const artAttempted = new Set();
 let artRenderTimer = null;
+let artPaused = false;
 
 function scheduleHomeRender() {
   if (artRenderTimer) return;
@@ -360,7 +362,7 @@ function updateArtistArtInDom(a) {
   }
 }
 
-// Load artist photos once per artist, two at a time. Never re-enters, never re-renders
+// Load artist photos once per artist, one at a time. Never re-enters, never re-renders
 // the onboarding grid: each photo is swapped in where it already sits.
 async function loadArtistArtworks(force = false) {
   if (artFetching) return;
@@ -373,50 +375,66 @@ async function loadArtistArtworks(force = false) {
       artFetching = false;
       return;
     }
-    const worker = async () => {
-      while (queue.length) {
-        const a = queue.shift();
-        artAttempted.add(a.id);
-        try {
-          const url = await artists.artistArtwork(a.query || a.name, { force });
-          if (url) {
-            state.artistArt[a.name] = url;
-            updateArtistArtInDom(a);
-            scheduleHomeRender();
-          }
-        } catch {
-          /* skip this artist */
+    while (queue.length && !artPaused) {
+      const a = queue.shift();
+      artAttempted.add(a.id);
+      try {
+        const url = await artists.artistArtwork(a.query || a.name, { force });
+        if (url) {
+          state.artistArt[a.name] = url;
+          updateArtistArtInDom(a);
+          scheduleHomeRender();
         }
+      } catch {
+        /* skip this artist */
       }
-    };
-    await Promise.all([worker(), worker()]);
+      await new Promise((r) => setTimeout(r, 30));
+    }
   } catch {
     /* ignore */
   }
   artFetching = false;
 }
 
+// Load a small «لك» row: strictly one liked artist at a time, stop after 8 tracks.
+// Everything else loads lazily when the user opens that artist.
 async function loadLikedArtistSongs(force = false) {
-  const liked = (state.favArtists.liked || []).map((id) => artists.artistById(id)).filter(Boolean);
+  const likedIds = (state.favArtists.liked || []).slice();
+  const liked = likedIds.map((id) => artists.artistById(id)).filter(Boolean);
   if (!liked.length) {
-    state.likedSongs = { status: 'idle', tracks: [] };
+    state.likedSongs = { status: 'idle', tracks: [], key: '' };
     return;
   }
+  const key = likedIds.join(',');
+  if (!force && state.likedSongs.key === key && state.likedSongs.tracks && state.likedSongs.tracks.length) return;
   if (likedSongsPromise && !force) return likedSongsPromise;
-  state.likedSongs.status = 'loading';
+  state.likedSongs = { status: 'loading', tracks: [], key };
+  if (state.tab === 'home' && !state.page) renderHome();
   likedSongsPromise = (async () => {
-    const settled = await Promise.allSettled(liked.slice(0, 6).map((a) => artists.fetchArtistSongs(a)));
     const seen = new Set();
     const out = [];
-    for (const r of settled) {
-      if (r.status !== 'fulfilled' || !Array.isArray(r.value)) continue;
-      for (const t of r.value) {
-        if (!t || !t.id || seen.has(t.id)) continue;
-        seen.add(t.id);
-        out.push(t);
+    try {
+      for (const a of liked) {
+        if (out.length >= 8) break;
+        try {
+          const tracks = await artists.fetchArtistSongs(a, { limit: 8 });
+          if (Array.isArray(tracks)) {
+            for (const t of tracks) {
+              if (!t || !t.id || seen.has(t.id)) continue;
+              seen.add(t.id);
+              out.push(t);
+              if (out.length >= 8) break;
+            }
+          }
+        } catch {
+          /* skip this artist */
+        }
+        await new Promise((r) => setTimeout(r, 30));
       }
+    } catch {
+      /* ignore */
     }
-    state.likedSongs = { status: 'ready', tracks: out.slice(0, 14) };
+    state.likedSongs = { status: 'ready', tracks: out.slice(0, 8), key };
     if (state.tab === 'home' && !state.page) renderHome();
   })();
   try {
@@ -455,7 +473,14 @@ async function loadHome(force = false) {
   h.sessionLoaded = true;
   if (state.tab === 'home' && !state.page) renderHome();
   homePromise = (async () => {
-    await Promise.allSettled([fetchSoundCloudHome(), loadArtistArtworks(force), loadLikedArtistSongs(force)]);
+    // SoundCloud home row and the liked row may both run; keep photo loading off until
+    // the first-liked-artist songs are done so iOS never juggles many requests at once.
+    await Promise.allSettled([fetchSoundCloudHome(), loadLikedArtistSongs(force)]);
+    try {
+      if (!artPaused) loadArtistArtworks(force);
+    } catch {
+      /* ignore */
+    }
   })();
   try {
     await homePromise;
@@ -742,7 +767,7 @@ function showArtistOnboarding() {
   </div>`;
   el.hidden = false;
   // Photos load once in the background and are swapped in place; nothing re-renders the grid.
-  if (!artFetching) loadArtistArtworks();
+  if (!artFetching && !artPaused) loadArtistArtworks();
 }
 
 function toggleOnboardLike(id) {
@@ -786,7 +811,7 @@ function toggleFavArtist(id) {
     const tracks = (state.artistSongs.get('a:' + id) || []).slice();
     if (a) renderFavArtistPage(a, tracks);
   }
-  loadLikedArtistSongs(true);
+  loadLikedArtistSongs(true).catch(() => {});
   if (state.tab === 'home' && !state.page) renderHome();
 }
 
@@ -835,7 +860,7 @@ async function openFavArtist(id, { push = true } = {}) {
   window.scrollTo({ top: 0 });
   try {
     const [tracks, art] = await Promise.all([
-      artists.fetchArtistSongs(artist).catch(() => []),
+      artists.fetchArtistSongs(artist, { limit: 8 }).catch(() => []),
       artists.artistArtwork(artist.query || artist.name).catch(() => state.artistArt[artist.name] || ''),
     ]);
     if (!state.page || state.page.type !== 'favartist' || state.page.id !== id) return;
@@ -889,7 +914,13 @@ async function openQuranCat(id, { push = true } = {}) {
   renderPageLoading(cat.title);
   window.scrollTo({ top: 0 });
   try {
-    const tracks = await youtubeSearch.searchYouTube(cat.query, 14, { deadlineMs: 8000 });
+    const tracks = await youtubeSearch.searchYouTube(cat.query, 10, {
+      invidious: youtubeSearch.INVIDIOUS_INSTANCES.slice(0, 2),
+      piped: [],
+      proxies: [],
+      deadlineMs: 5000,
+      timeoutMs: 2500,
+    });
     if (!state.page || state.page.type !== 'quran' || state.page.id !== cat.id) return;
     state.artistSongs.set(cacheKey, tracks);
     state.artistSongs.set(cacheKey + ':at', Date.now());
@@ -1424,6 +1455,7 @@ function handleAction(el) {
       toggleFavArtist(el.dataset.id);
       break;
     case 'open-onboard':
+      artPaused = false;
       showArtistOnboarding();
       break;
     case 'onboard-like':
@@ -1431,10 +1463,15 @@ function handleAction(el) {
       break;
     case 'onboard-done':
       state.favArtists.done = true;
-      artists.saveArtistPrefs(state.favArtists);
+      artPaused = true;
+      try {
+        artists.saveArtistPrefs(state.favArtists);
+      } catch {
+        /* storage blocked */
+      }
       $('#artistOnboard').hidden = true;
       if (state.tab === 'home' && !state.page) renderHome();
-      loadLikedArtistSongs(true);
+      loadLikedArtistSongs(true).catch(() => {});
       break;
     case 'quran-cat':
       openQuranCat(el.dataset.id);
