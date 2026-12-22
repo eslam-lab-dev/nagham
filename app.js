@@ -330,19 +330,69 @@ function writeHomeCache() {
   }
 }
 
+const artAttempted = new Set();
+let artRenderTimer = null;
+
+function scheduleHomeRender() {
+  if (artRenderTimer) return;
+  artRenderTimer = setTimeout(() => {
+    artRenderTimer = null;
+    try {
+      if (state.tab === 'home' && !state.page) renderHome();
+    } catch {
+      /* never break the page for a thumbnail */
+    }
+  }, 500);
+}
+
+// Fill in a loaded artist photo in place (no full re-render, no re-fetch).
+function updateArtistArtInDom(a) {
+  const url = state.artistArt[a.name];
+  if (!url || !a || !a.id) return;
+  try {
+    const img = `<img src="${esc(url)}" alt="" loading="lazy" decoding="async" data-art-fallback="1">`;
+    const obPh = document.querySelector(`.ob-card[data-id="${a.id}"] .ob-art .art-ph`);
+    if (obPh) obPh.outerHTML = img;
+    const favPh = document.querySelector(`.favcard[data-id="${a.id}"] .favcard-art .art-ph`);
+    if (favPh) favPh.outerHTML = img;
+  } catch {
+    /* ignore */
+  }
+}
+
+// Load artist photos once per artist, two at a time. Never re-enters, never re-renders
+// the onboarding grid: each photo is swapped in where it already sits.
 async function loadArtistArtworks(force = false) {
   if (artFetching) return;
   artFetching = true;
-  const missing = artists.FEATURED_ARTISTS.filter((a) => force || !state.artistArt[a.name]);
-  await Promise.allSettled(
-    missing.map(async (a) => {
-      const url = await artists.artistArtwork(a.query || a.name, { force });
-      if (url) {
-        state.artistArt[a.name] = url;
-        if (state.tab === 'home' && !state.page) renderHome();
+  try {
+    const queue = artists.FEATURED_ARTISTS.filter(
+      (a) => a && a.id && !state.artistArt[a.name] && (force || !artAttempted.has(a.id)),
+    );
+    if (!queue.length) {
+      artFetching = false;
+      return;
+    }
+    const worker = async () => {
+      while (queue.length) {
+        const a = queue.shift();
+        artAttempted.add(a.id);
+        try {
+          const url = await artists.artistArtwork(a.query || a.name, { force });
+          if (url) {
+            state.artistArt[a.name] = url;
+            updateArtistArtInDom(a);
+            scheduleHomeRender();
+          }
+        } catch {
+          /* skip this artist */
+        }
       }
-    }),
-  );
+    };
+    await Promise.all([worker(), worker()]);
+  } catch {
+    /* ignore */
+  }
   artFetching = false;
 }
 
@@ -691,22 +741,36 @@ function showArtistOnboarding() {
     </div>
   </div>`;
   el.hidden = false;
-  if (!artFetching) {
-    loadArtistArtworks().then(() => {
-      if (!el.hidden) showArtistOnboarding();
-    });
-  }
+  // Photos load once in the background and are swapped in place; nothing re-renders the grid.
+  if (!artFetching) loadArtistArtworks();
 }
 
 function toggleOnboardLike(id) {
   const prefs = state.favArtists;
   const liked = new Set(prefs.liked || []);
-  if (liked.has(id)) liked.delete(id);
-  else liked.add(id);
+  const on = !liked.has(id);
+  if (on) liked.add(id);
+  else liked.delete(id);
   prefs.liked = Array.from(liked);
   prefs.disliked = (prefs.disliked || []).filter((x) => x !== id);
-  artists.saveArtistPrefs(prefs);
-  showArtistOnboarding();
+  try {
+    artists.saveArtistPrefs(prefs);
+  } catch {
+    /* storage blocked */
+  }
+  // Update only the tapped card and the button label: no grid re-render, no fetch.
+  try {
+    const card = document.querySelector(`.ob-card[data-id="${id}"]`);
+    if (card) card.classList.toggle('is-liked', on);
+    const btn = card ? card.querySelector('.ob-art') : null;
+    if (btn) btn.setAttribute('aria-pressed', String(on));
+    const check = card ? card.querySelector('.ob-check') : null;
+    if (check) check.innerHTML = on ? icons.heartFill : icons.plus;
+    const done = document.querySelector('#artistOnboard [data-action="onboard-done"]');
+    if (done) done.textContent = prefs.liked.length ? 'يلا نبدأ' : 'تخطي';
+  } catch {
+    /* ignore */
+  }
 }
 
 function toggleFavArtist(id) {
@@ -1718,4 +1782,8 @@ function init() {
   }
 }
 
-init();
+try {
+  init();
+} catch {
+  /* keep the shell alive even if boot fails */
+}
