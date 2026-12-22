@@ -10,7 +10,7 @@ import {
   APP_NAME,
 } from './core.js';
 import { streamCandidates, ensureNodes } from './audius.js';
-import { resolveSoundCloudUrl } from './soundcloud-api.js';
+import { resolveSoundCloudStream, soundCloudTranscodingCandidates } from './soundcloud-api.js';
 
 const AUDIUS_HOST = 'https://api.audius.co';
 const HLS_CDN = 'https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js';
@@ -49,6 +49,8 @@ export class Player extends EventTarget {
     this._seeking = false;
     this._loadToken = 0;
     this._hls = null;
+    this._scFallback = null;
+    this._lastError = '';
     this.quality = 'balanced';
 
     audio.preload = 'metadata';
@@ -164,39 +166,55 @@ export class Player extends EventTarget {
     this._loadToken += 1;
     const token = this._loadToken;
     this._destroyHls();
+    this._scFallback = null;
 
     // SoundCloud tracks resolve a short-lived signed stream URL on demand.
     if (track.source === 'soundcloud' && !track.streamUrl) {
       this.candidates = [];
       this.candidateIndex = 0;
       this.isBuffering = true;
+      this._scFallback = null;
+      this._lastError = '';
       const a = this.audio;
-      // Unlock the media element inside the tap gesture (iOS autoplay policy).
+      // Re-arm the media element inside the tap gesture every time: iOS Safari only
+      // lets the element play later if it was started during the user's tap, and the
+      // signed stream URL arrives asynchronously.
       try {
-        if (!a.getAttribute('src')) {
-          a.src = SILENT_WAV;
-          const p = a.play();
-          if (p && typeof p.catch === 'function') p.catch(() => {});
-        }
+        a.src = SILENT_WAV;
+        const p = a.play();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
       } catch {
         /* noop */
       }
       this._updateMediaSession(track);
       this.emit('track', track);
       this.emit('state');
-      resolveSoundCloudUrl(track, this.quality)
-        .then((res) => {
-          if (token !== this._loadToken) return;
-          this.candidates = [res.url];
-          this._playResolved(res.url, autoplay, token);
-        })
-        .catch(() => {
-          if (token !== this._loadToken) return;
-          this.isBuffering = false;
-          this.emit('state');
-          this.emit('toast', 'تعذّر تشغيل الأغنية من ساوند كلاود');
-          this._onTrackFailed();
-        });
+      const transcodings = soundCloudTranscodingCandidates(track, this.quality);
+      if (!transcodings.length) {
+        this._failSoundCloud(token, 'no_transcoding');
+        return;
+      }
+      const tryResolve = (i) => {
+        if (token !== this._loadToken) return;
+        if (i >= transcodings.length) {
+          this._failSoundCloud(token, this._lastError || 'resolve_failed');
+          return;
+        }
+        resolveSoundCloudStream(track, transcodings[i])
+          .then((res) => {
+            if (token !== this._loadToken) return;
+            this.candidates = [res.url];
+            this.candidateIndex = 0;
+            this._scFallback = () => tryResolve(i + 1);
+            this._playResolved(res.url, autoplay, token);
+          })
+          .catch((err) => {
+            if (token !== this._loadToken) return;
+            this._lastError = (err && err.message) || 'resolve_failed';
+            tryResolve(i + 1);
+          });
+      };
+      tryResolve(0);
       return;
     }
 
@@ -240,6 +258,35 @@ export class Player extends EventTarget {
     }
   }
 
+  _tryScFallback() {
+    const fb = this._scFallback;
+    if (typeof fb === 'function') {
+      this._scFallback = null;
+      fb();
+      return true;
+    }
+    return false;
+  }
+
+  _soundCloudErrorText(code) {
+    const c = String(code || '');
+    if (c === 'proxy_failed' || c === 'resolve_failed') return 'السيرفر الوسيط مش راد، جرّب تاني';
+    if (c === 'no_stream_url') return 'ساوند كلاود مرجّعش رابط تشغيل';
+    if (c === 'no_transcoding') return 'التراك ده مفيهوش نسخة قابلة للتشغيل';
+    if (c === 'hls_unsupported') return 'المتصفح مش عارف يشغّل الصيغة دي';
+    if (c === 'notAllowed') return 'اضغط تشغيل تاني (المتصفح منع التشغيل التلقائي)';
+    return c ? `حصلت مشكلة (${c})` : 'حصلت مشكلة';
+  }
+
+  _failSoundCloud(token, code) {
+    if (token !== this._loadToken) return;
+    this.isBuffering = false;
+    this._scFallback = null;
+    this.emit('state');
+    this.emit('toast', `تعذّر تشغيل الأغنية من ساوند كلاود: ${this._soundCloudErrorText(code || this._lastError)}`);
+    this._onTrackFailed();
+  }
+
   // Play a resolved stream URL, attaching hls.js when the browser lacks native HLS.
   _playResolved(url, autoplay, token) {
     const a = this.audio;
@@ -248,7 +295,16 @@ export class Player extends EventTarget {
       a.load();
       if (autoplay) {
         const p = a.play();
-        if (p && typeof p.catch === 'function') p.catch(() => this.emit('state'));
+        if (p && typeof p.catch === 'function') {
+          p.catch((err) => {
+            if (token !== this._loadToken) return;
+            if (this.current && this.current.source === 'soundcloud') {
+              this._lastError = (err && err.name) || 'play_failed';
+              this.emit('toast', `اضغط تشغيل تاني: ${this._soundCloudErrorText(this._lastError)}`);
+            }
+            this.emit('state');
+          });
+        }
       }
     };
     if (!this._isHlsUrl(url) || this._nativeHls()) {
@@ -283,10 +339,17 @@ export class Player extends EventTarget {
           hls.attachMedia(a);
         }).then(start);
       })
-      .catch(() => {
+      .catch((err) => {
         if (token !== this._loadToken) return;
         this.isBuffering = false;
         this.emit('state');
+        const code = (err && err.message) || 'hls_unsupported';
+        if (this.current && this.current.source === 'soundcloud') {
+          this._lastError = code;
+          if (this._tryScFallback()) return;
+          this._failSoundCloud(token, code);
+          return;
+        }
         this.emit('toast', 'تعذّر تشغيل الأغنية دي');
         this._onTrackFailed();
       });
@@ -319,6 +382,8 @@ export class Player extends EventTarget {
       if (p && typeof p.catch === 'function') p.catch(() => {});
       return;
     }
+    // SoundCloud: try the next transcoding (progressive mp3 / other HLS rendition).
+    if (this.current.source === 'soundcloud' && this._tryScFallback()) return;
     // A live stream that will not start should stop cleanly instead of skipping stations.
     if (this.current.isLive) {
       this.audio.pause();
