@@ -9,6 +9,7 @@ import {
   streamUrlFor,
   soundCloudWidgetUrl,
   soundCloudWidgetTarget,
+  SC_WIDGET_EVENTS,
   APP_NAME,
 } from './core.js';
 import { streamCandidates, ensureNodes } from './audius.js';
@@ -229,9 +230,18 @@ export class Player extends EventTarget {
     f.setAttribute('scrolling', 'no');
     f.setAttribute('frameborder', '0');
     f.style.cssText = 'position:fixed;left:-420px;top:0;width:320px;height:166px;border:0;opacity:0.01;pointer-events:none;';
+    // The widget sends no events until the parent subscribes with addEventListener;
+    // subscribe on every load and again whenever it reports ready.
+    f.addEventListener('load', () => this._subscribeSc());
     document.body.appendChild(f);
     this._scFrame = f;
     return f;
+  }
+
+  _subscribeSc() {
+    const sec = this._scWidget;
+    if (!sec || !sec.active) return;
+    for (const ev of SC_WIDGET_EVENTS) this._postSc('addEventListener', ev);
   }
 
   _postSc(method, value) {
@@ -266,7 +276,10 @@ export class Player extends EventTarget {
         case 'ready':
           sec.ready = true;
           this.isBuffering = false;
+          this._subscribeSc();
           if (this._scAutoplay) this._postSc('play');
+          this._postSc('getDuration');
+          this._postSc('getPosition');
           this.emit('state');
           break;
         case 'play':
@@ -282,6 +295,19 @@ export class Player extends EventTarget {
           this._setPlaybackState('paused');
           this.emit('state');
           break;
+        case 'seek': {
+          const sv = data.value;
+          const pos = sv && typeof sv === 'object' ? sv.currentPosition : sv;
+          if (Number.isFinite(pos)) sec.positionMs = pos;
+          this.emit('time');
+          break;
+        }
+        case 'error':
+          sec.playing = false;
+          this.isBuffering = false;
+          this.emit('state');
+          this.emit('toast', `تعذّر تشغيل الأغنية من ساوند كلاود: ${this._soundCloudErrorText('widget_error')}`);
+          break;
         case 'finish':
           sec.playing = false;
           this.emit('state');
@@ -291,7 +317,14 @@ export class Player extends EventTarget {
           const v = data.value || {};
           if (Number.isFinite(v.currentPosition)) sec.positionMs = v.currentPosition;
           if (Number.isFinite(v.duration) && v.duration > 0) sec.durationMs = v.duration;
+          const wasPlaying = sec.playing;
           sec.playing = true;
+          if (!wasPlaying) {
+            this.isBuffering = false;
+            this.errorStreak = 0;
+            this._setPlaybackState('playing');
+            this.emit('state');
+          }
           this.emit('time');
           const now = Date.now();
           if (now - this._lastPosSync > 1000) {
@@ -339,6 +372,13 @@ export class Player extends EventTarget {
     this.isBuffering = true;
     // Set src synchronously inside the user's tap so iOS Safari starts playback.
     frame.src = soundCloudWidgetUrl(target);
+    // The load listener subscribes; belt and braces in case load fired before binding.
+    const subToken = token;
+    for (const delay of [400, 1200, 2600]) {
+      setTimeout(() => {
+        if (subToken === this._loadToken && this._scOn()) this._subscribeSc();
+      }, delay);
+    }
     this._updateMediaSession(track);
     this.emit('track', track);
     this.emit('state');
