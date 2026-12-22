@@ -6,6 +6,9 @@ import {
   searchSoundCloud,
   soundCloudClientId,
   resetSoundCloudApiState,
+  soundCloudTranscodingCandidates,
+  resolveSoundCloudStream,
+  relayHealthSnapshot,
 } from '../js/soundcloud-api.js';
 
 const CID_HTML = '<script>window.__sc_hydration = [{"hydratable":"apiClient","data":{"id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}];</script>';
@@ -152,4 +155,105 @@ test('searchSoundCloud rejects after retrying when every relay stays down', asyn
     (err) => ['proxy_failed', 'soundcloud_search_failed', 'bad_response'].includes(err.message),
   );
   assert.ok(calls > SC_PROXIES.length, 'retried after the first full pass');
+});
+
+
+const mixedTrack = {
+  source: 'soundcloud',
+  sc: {
+    authorization: 'auth',
+    transcodings: [
+      { url: 'https://api-v2.soundcloud.com/media/a/hls96', protocol: 'hls', preset: 'aac_96k', mime: 'audio/mp4' },
+      { url: 'https://api-v2.soundcloud.com/media/b/hls160', protocol: 'hls', preset: 'aac_160k', mime: 'audio/mp4' },
+      { url: 'https://api-v2.soundcloud.com/media/c/mp3', protocol: 'progressive', preset: 'mp3_128', mime: 'audio/mpeg' },
+    ],
+  },
+};
+
+test('soundCloudTranscodingCandidates puts progressive MP3 first (iOS-safe), then the quality pick', () => {
+  const list = soundCloudTranscodingCandidates(mixedTrack, 'balanced');
+  assert.equal(list.length, 3);
+  assert.equal(list[0].protocol, 'progressive');
+  assert.equal(list[0].preset, 'mp3_128');
+  // remaining HLS renditions come after, highest quality first
+  assert.equal(list[1].preset, 'aac_160k');
+  const hlsOnly = { source: 'soundcloud', sc: { transcodings: [mixedTrack.sc.transcodings[0], mixedTrack.sc.transcodings[1]] } };
+  const l = soundCloudTranscodingCandidates(hlsOnly, 'balanced');
+  assert.deepEqual(
+    l.map((t) => t.preset),
+    ['aac_160k', 'aac_96k'],
+  );
+});
+
+test('soundCloudTranscodingCandidates returns an empty list for a track without transcodings', () => {
+  assert.deepEqual(soundCloudTranscodingCandidates({ source: 'soundcloud', sc: {} }, 'balanced'), []);
+});
+
+test('resolveSoundCloudStream resolves a specific transcoding and validates the url', async () => {
+  const fetchImpl = async (url) => {
+    const decoded = decodeURIComponent(url);
+    if (decoded.includes('soundcloud.com/') && !decoded.includes('api-v2.soundcloud.com')) return response(CID_HTML);
+    if (decoded.includes('api-v2.soundcloud.com/media/c/mp3')) return response({ url: 'https://cf-media.sndcdn.com/signed.mp3' });
+    return response('no', { status: 404 });
+  };
+  const res = await resolveSoundCloudStream(mixedTrack, mixedTrack.sc.transcodings[2], { fetchImpl, rounds: 1, timeoutMs: 20, retryDelayMs: 0, sleepImpl: async () => {} });
+  assert.equal(res.url, 'https://cf-media.sndcdn.com/signed.mp3');
+  assert.equal(res.protocol, 'progressive');
+
+  const badFetch = async (url) => {
+    const decoded = decodeURIComponent(url);
+    if (decoded.includes('soundcloud.com/') && !decoded.includes('api-v2.soundcloud.com')) return response(CID_HTML);
+    return response({ url: 'not-a-url' });
+  };
+  await assert.rejects(
+    () => resolveSoundCloudStream(mixedTrack, mixedTrack.sc.transcodings[2], { fetchImpl: badFetch, rounds: 1, timeoutMs: 20, retryDelayMs: 0, sleepImpl: async () => {} }),
+    (err) => err.message === 'no_stream_url',
+  );
+});
+
+test('searchSoundCloud caches a successful query so the next call is instant', async () => {
+  resetSoundCloudApiState();
+  let searchCalls = 0;
+  const fetchImpl = async (url) => {
+    const decoded = decodeURIComponent(url);
+    if (decoded.includes('soundcloud.com/') && !decoded.includes('api-v2.soundcloud.com')) return response(CID_HTML);
+    if (decoded.includes('api-v2.soundcloud.com/search/tracks')) {
+      searchCalls += 1;
+      return response({ collection: [rawTrack] });
+    }
+    return response('no', { status: 404 });
+  };
+  const a = await searchSoundCloud('عمرو دياب', 12, { fetchImpl, rounds: 1, timeoutMs: 20, sleepImpl: async () => {} });
+  const b = await searchSoundCloud('عمرو دياب', 20, { fetchImpl, rounds: 1, timeoutMs: 20, sleepImpl: async () => {} });
+  assert.equal(a.length, 1);
+  assert.equal(b.length, 1);
+  assert.equal(searchCalls, 1, 'second search came from cache');
+
+  // force bypasses the cache
+  await searchSoundCloud('عمرو دياب', 12, { fetchImpl, rounds: 1, timeoutMs: 20, sleepImpl: async () => {}, force: true });
+  assert.equal(searchCalls, 2);
+});
+
+test('relay health ranks a working relay first on the next call', async () => {
+  resetSoundCloudApiState();
+  const seen = [];
+  let failFirst = true;
+  const fetchImpl = async (url) => {
+    seen.push(url);
+    if (url.includes('allorigins')) {
+      if (failFirst) throw new Error('down');
+      return response({ ok: 1 });
+    }
+    if (url.includes('corsproxy')) return response({ ok: 2 });
+    return response('x', { status: 500 });
+  };
+  const first = await fetchViaProxy('https://api-v2.soundcloud.com/search/tracks?q=x', { fetchImpl, rounds: 1, maxProxies: 2, timeoutMs: 20 });
+  assert.equal(first.ok, 2);
+  const snap = relayHealthSnapshot();
+  assert.ok(snap[1] > snap[0], 'corsproxy gained health over the failing relay');
+
+  seen.length = 0;
+  failFirst = false;
+  await fetchViaProxy('https://api-v2.soundcloud.com/search/tracks?q=x', { fetchImpl, rounds: 1, maxProxies: 2, timeoutMs: 20 });
+  assert.ok(seen[0].includes('corsproxy'), 'healthy relay tried first next time');
 });
