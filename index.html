@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>نغم — مشغل موسيقى</title>
-  <meta name="description" content="نغم — مشغل موسيقى سريع بتصميم زجاجي عصري. أغاني عربية وراديو مباشر وساوند كلاود ويوتيوب، شغّل من غير تحميل.">
+  <meta name="description" content="نغم — مشغل موسيقى سريع بتصميم زجاجي عصري. بحث واحد لكل حاجة: أغاني عربية وراديو وساوند كلاود ويوتيوب، شغّل من غير تحميل.">
   <meta name="theme-color" content="#08060f">
   <meta name="color-scheme" content="dark">
   <meta name="mobile-web-app-capable" content="yes">
@@ -17,6 +17,7 @@
   <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
   <link rel="stylesheet" href="./styles.css">
   <link rel="stylesheet" href="./styles-extra.css">
+  <link rel="stylesheet" href="./styles-v2.css">
 </head>
 <body>
   <div class="aurora" aria-hidden="true"><i class="a1"></i><i class="a2"></i><i class="a3"></i></div>
@@ -40,91 +41,62 @@
         <div class="search-wrap">
           <div class="search-box glass-field">
             <span class="search-ic" aria-hidden="true"><span data-icon="search"></span></span>
-            <input id="searchInput" type="search" inputmode="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="فنانين، أغاني، راديو…" aria-label="بحث في نغم">
+            <input id="searchInput" type="search" inputmode="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ابحث في كل حاجة: أغاني، ساوند كلاود، يوتيوب…" aria-label="بحث في نغم">
             <button id="searchClear" class="search-clear" type="button" data-action="clear-search" aria-label="مسح البحث" hidden><span data-icon="close"></span></button>
           </div>
+          <div class="search-tools">
+            <button class="link-chip" type="button" data-action="toggle-link"><span data-icon="link"></span> شغّل برابط يوتيوب أو ساوند كلاود</button>
+          </div>
         </div>
+        <form id="linkForm" class="glass-field" autocomplete="off" hidden>
+          <input id="linkInput" type="url" inputmode="url" enterkeyhint="go" placeholder="https://youtube.com/watch?v=… أو https://soundcloud.com/…" aria-label="رابط يوتيوب أو ساوند كلاود" spellcheck="false">
+          <button class="btn-primary" type="submit">تشغيل</button>
+        </form>
+        <p id="linkError" class="sc-error" role="alert" hidden></p>
         <div id="searchBody" class="search-body"></div>
       </section>
 
       <section id="view-library" class="view" aria-label="المكتبة" hidden></section>
 
-      <section id="view-soundcloud" class="view" aria-label="ساوند كلاود" hidden>
-        <div class="sc-hero glass-panel">
-          <div class="sc-orb" aria-hidden="true"><span data-icon="cloud"></span></div>
-          <h2>ساوند كلاود</h2>
-          <p>ابحث وشغّل أغاني ساوند كلاود العامة مباشرة، أو الصق رابط أغنية أو قائمة.</p>
-        </div>
-        <div class="sc-search-wrap">
-          <div class="search-box glass-field">
-            <span class="search-ic" aria-hidden="true"><span data-icon="search"></span></span>
-            <input id="scSearchInput" type="search" inputmode="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ابحث في ساوند كلاود…" aria-label="بحث في ساوند كلاود">
-            <button id="scSearchClear" class="search-clear" type="button" data-action="sc-clear" aria-label="مسح البحث" hidden><span data-icon="close"></span></button>
-          </div>
-        </div>
-        <div id="scSearchBody" class="sc-search-body"></div>
-        <div class="sc-or">أو الصق رابط مباشر</div>
-        <form id="scForm" class="sc-form glass-field" autocomplete="off">
-          <input id="scInput" type="url" inputmode="url" enterkeyhint="go" placeholder="https://soundcloud.com/…" aria-label="رابط ساوند كلاود" spellcheck="false">
-          <button class="btn-primary" type="submit">تشغيل</button>
-        </form>
-        <p id="scError" class="sc-error" role="alert" hidden></p>
-        <div id="scResult" class="sc-result" hidden>
-          <div class="sc-meta glass-panel">
-            <div class="sc-meta-thumb" id="scThumb"></div>
-            <div class="sc-meta-text">
-              <div class="sc-meta-title" id="scTitle">—</div>
-              <div class="sc-meta-author" id="scAuthor"></div>
-            </div>
-            <button class="icon-btn glass-btn" id="scToggle" type="button" data-action="sc-toggle" aria-label="تشغيل / إيقاف ساوند كلاود"><span data-icon="play"></span></button>
-          </div>
-          <div class="sc-frame-wrap">
-            <iframe id="scFrame" title="مشغل ساوند كلاود" loading="lazy" allow="autoplay; encrypted-media; fullscreen" scrolling="no" frameborder="0" height="352"></iframe>
-          </div>
-          <a id="scOpen" class="btn-glass sc-open" href="#" target="_blank" rel="noopener" hidden>افتح على ساوند كلاود</a>
-          <p class="sc-hint" id="scHint"></p>
-        </div>
-        <p class="sc-note">البحث المباشر بيستخدم واجهة ساوند كلاود العامة (نفس اللي بيستخدمها مشغل الويب) عبر وسيط CORS مجاني بدون أي مفاتيح — الأغاني العامة القابلة للبث بس، بدون تحميل أو تخزين. تطبيق الـ API الرسمي محتاج Artist Pro مدفوع.</p>
-      </section>
-
-      <section id="view-youtube" class="view" aria-label="يوتيوب" hidden>
-        <div class="sc-hero glass-panel">
-          <div class="sc-orb yt-orb" aria-hidden="true"><span data-icon="youtube"></span></div>
-          <h2>يوتيوب</h2>
-          <p>ابحث في يوتيوب أو الصق رابط فيديو أو قائمة، وشغّل هنا عبر المشغل الرسمي المجاني بدون مفاتيح.</p>
-        </div>
-        <div class="sc-search-wrap">
-          <div class="search-box glass-field">
-            <span class="search-ic" aria-hidden="true"><span data-icon="search"></span></span>
-            <input id="ytSearchInput" type="search" inputmode="search" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="ابحث في يوتيوب…" aria-label="بحث في يوتيوب">
-            <button id="ytSearchClear" class="search-clear" type="button" data-action="yt-search-clear" aria-label="مسح البحث" hidden><span data-icon="close"></span></button>
-          </div>
-        </div>
-        <div id="ytSearchBody" class="sc-search-body"></div>
-        <div class="sc-or">أو الصق رابط مباشر</div>
-        <form id="ytForm" class="sc-form glass-field" autocomplete="off">
-          <input id="ytInput" type="url" inputmode="url" enterkeyhint="go" placeholder="https://www.youtube.com/watch?v=…" aria-label="رابط يوتيوب" spellcheck="false">
-          <button class="btn-primary" type="submit">تشغيل</button>
-        </form>
-        <p id="ytError" class="sc-error" role="alert" hidden></p>
-        <div id="ytResult" class="sc-result" hidden>
-          <div class="sc-meta glass-panel">
-            <div class="sc-meta-thumb" id="ytThumb"></div>
-            <div class="sc-meta-text">
-              <div class="sc-meta-title" id="ytTitle">—</div>
-              <div class="sc-meta-author" id="ytAuthor"></div>
-            </div>
-            <button class="icon-btn glass-btn" id="ytToggle" type="button" data-action="yt-toggle" aria-label="تشغيل / إيقاف يوتيوب"><span data-icon="play"></span></button>
-          </div>
-          <div class="yt-frame-wrap"><div id="ytMount" class="yt-mount"></div></div>
-          <a id="ytOpen" class="btn-glass sc-open" href="#" target="_blank" rel="noopener" hidden>افتح على يوتيوب</a>
-          <p class="sc-hint" id="ytHint"></p>
-        </div>
-        <p class="sc-note">البحث في يوتيوب بيستخدم واجهات عامة مجانية بدون أي مفاتيح (Invidious/Piped) وبيرجع نتايج حقيقية، والتشغيل جوه مشغل يوتيوب الرسمي. النتايج كمان بتظهر في تبويب البحث الرئيسي.</p>
-      </section>
-
       <section id="view-page" class="view view-page" aria-label="صفحة" hidden></section>
     </main>
+
+    <div id="ytPanel" class="play-panel glass-panel" hidden>
+      <div class="pp-head">
+        <div class="sc-meta-thumb" id="ytThumb"></div>
+        <div class="sc-meta-text">
+          <div class="sc-meta-title" id="ytTitle">—</div>
+          <div class="sc-meta-author" id="ytAuthor"></div>
+        </div>
+        <button class="icon-btn glass-btn" id="ytToggle" type="button" data-action="yt-toggle" aria-label="تشغيل / إيقاف يوتيوب"><span data-icon="play"></span></button>
+        <button class="icon-btn glass-btn" type="button" data-action="close-yt-panel" aria-label="إغلاق مشغل يوتيوب"><span data-icon="close"></span></button>
+      </div>
+      <div class="yt-frame-wrap"><div id="ytMount" class="yt-mount"></div></div>
+      <div class="pp-foot">
+        <a id="ytOpen" class="btn-glass sc-open" href="#" target="_blank" rel="noopener" hidden>افتح على يوتيوب</a>
+        <button id="ytNextBtn" class="btn-glass" type="button" data-action="yt-next" hidden>النتيجة اللي بعدها</button>
+      </div>
+      <p class="sc-hint" id="ytHint"></p>
+    </div>
+
+    <div id="scPanel" class="play-panel glass-panel" hidden>
+      <div class="pp-head">
+        <div class="sc-meta-thumb" id="scThumb"></div>
+        <div class="sc-meta-text">
+          <div class="sc-meta-title" id="scTitle">—</div>
+          <div class="sc-meta-author" id="scAuthor"></div>
+        </div>
+        <button class="icon-btn glass-btn" id="scToggle" type="button" data-action="sc-toggle" aria-label="تشغيل / إيقاف ساوند كلاود"><span data-icon="play"></span></button>
+        <button class="icon-btn glass-btn" type="button" data-action="close-sc-panel" aria-label="إغلاق مشغل ساوند كلاود"><span data-icon="close"></span></button>
+      </div>
+      <div class="sc-frame-wrap">
+        <iframe id="scFrame" title="مشغل ساوند كلاود" loading="lazy" allow="autoplay; encrypted-media; fullscreen" scrolling="no" frameborder="0" height="166"></iframe>
+      </div>
+      <div class="pp-foot">
+        <a id="scOpen" class="btn-glass sc-open" href="#" target="_blank" rel="noopener" hidden>افتح على ساوند كلاود</a>
+      </div>
+      <p class="sc-hint" id="scHint"></p>
+    </div>
 
     <div id="miniPlayer" class="mini glass-bar" hidden>
       <div class="mini-progress" aria-hidden="true"><span id="miniProgress"></span></div>
@@ -145,8 +117,6 @@
       <button class="tab is-active" type="button" data-action="tab" data-tab="home" aria-label="الرئيسية"><span class="tab-ic" data-icon="home"></span><span class="tab-label">الرئيسية</span></button>
       <button class="tab" type="button" data-action="tab" data-tab="search" aria-label="بحث"><span class="tab-ic" data-icon="search"></span><span class="tab-label">بحث</span></button>
       <button class="tab" type="button" data-action="tab" data-tab="library" aria-label="المكتبة"><span class="tab-ic" data-icon="library"></span><span class="tab-label">المكتبة</span></button>
-      <button class="tab" type="button" data-action="tab" data-tab="soundcloud" aria-label="ساوند كلاود"><span class="tab-ic" data-icon="cloud"></span><span class="tab-label">كلاود</span></button>
-      <button class="tab" type="button" data-action="tab" data-tab="youtube" aria-label="يوتيوب"><span class="tab-ic" data-icon="youtube"></span><span class="tab-label">يوتيوب</span></button>
     </nav>
 
     <div id="nowPlaying" class="np" role="dialog" aria-modal="true" aria-label="يعزف الآن" hidden>
@@ -199,7 +169,7 @@
     <div id="toast" class="toast glass-bar" role="status" aria-live="polite" hidden></div>
   </div>
 
-  <audio id="audio" class="engine-el" preload="metadata" playsinline aria-hidden="true" tabindex="-1"></audio>
+  <video id="audio" class="engine-el" preload="metadata" playsinline webkit-playsinline x5-playsinline aria-hidden="true" tabindex="-1"></video>
 
   <script type="module" src="./app.js"></script>
 </body>
