@@ -18,14 +18,14 @@ import * as soundcloudApi from './js/soundcloud-api.js';
 import { store } from './js/store.js';
 import { Player } from './js/player.js';
 import { SoundCloudWidgetController, fetchSoundCloudMeta } from './js/soundcloud.js';
-import { YouTubePlayerController } from './js/youtube.js';
+import { YouTubePlayerController, friendlyYouTubeError, preloadYouTubeApi } from './js/youtube.js';
 import * as youtubeSearch from './js/youtube-search.js';
 import { icons } from './js/icons.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
-const TABS = ['home', 'search', 'library', 'soundcloud', 'youtube'];
+const TABS = ['home', 'search', 'library'];
 const HOME_CACHE_KEY = 'nagham:home:v3';
 const SETTINGS_KEY = 'nagham:settings:v1';
 const THEMES = [
@@ -85,9 +85,8 @@ const state = {
   },
   search: { query: '', results: null, status: 'idle' },
   sc: { status: 'idle' },
-  scSearch: { query: '', results: [], status: 'idle' },
   yt: { status: 'idle' },
-  ytSearch: { query: '', results: [], status: 'idle' },
+  ytQueue: { list: [], index: -1 },
   seeking: false,
   toastTimer: null,
 };
@@ -106,8 +105,6 @@ let ytController = null;
 let homePromise = null;
 let searchSeq = 0;
 let debouncer = null;
-let scDebouncer = null;
-let ytDebouncer = null;
 
 /* ---------- helpers ---------- */
 
@@ -496,7 +493,7 @@ function renderSearchIdle() {
   body.innerHTML = `<div class="search-idle">
     <button class="arabic-banner glass-panel" type="button" data-action="open-arabic">
       <span class="ab-ic">${icons.spark}</span>
-      <span class="ab-text"><span class="ab-title">عربي</span><span class="ab-sub">راديو مباشر · أغاني عربية · أرشيف كامل</span></span>
+      <span class="ab-text"><span class="ab-title">عربي</span><span class="ab-sub">بحث واحد: أغاني · ساوند كلاود · يوتيوب · راديو · أرشيف</span></span>
       <span class="ab-go">افتح</span>
     </button>
     ${recent.length ? `<div class="label-row"><h3>آخر عمليات البحث</h3><button class="text-btn" type="button" data-action="clear-recent">مسح الكل</button></div>
@@ -517,46 +514,70 @@ function renderSearchLoading() {
 function renderSearchResults() {
   const r = state.search.results;
   const body = $('#searchBody');
-  if (!body) return;
-  const empty =
-    !r ||
-    (!r.tracks.length &&
-      !r.playlists.length &&
-      !(r.albums || []).length &&
-      !(r.users || []).length &&
-      !(r.radio || []).length &&
-      !(r.archive || []).length &&
-      !(r.youtube || []).length);
-  if (empty) {
-    const q = r ? r.query : state.search.query;
-    body.innerHTML = `<div class="state-card glass-panel"><div class="empty-ic">${icons.search}</div><h3>مفيش نتايج لـ «${esc(q)}»</h3><p>جرّب كلمة تانية أو اسم فنان</p></div>`;
+  if (!body || !r) return;
+  const loading = r.loading || {};
+  const loadingAny = Object.values(loading).some(Boolean);
+  const tracks = mergeSearchTracks([r.audiusTracks || [], r.itunesTracks || [], r.scTracks || []], r.query, { limit: 36 });
+  const ytItems = r.youtube || [];
+  const albums = r.albums || [];
+  const playlists = r.playlists || [];
+  const users = r.users || [];
+  const radioStations = r.radio || [];
+  const archiveItems = r.archive || [];
+  const total =
+    tracks.length +
+    ytItems.length +
+    albums.length +
+    playlists.length +
+    users.length +
+    radioStations.length +
+    archiveItems.length;
+
+  if (!total) {
+    if (loadingAny) {
+      const waits = [];
+      if (loading.audius || loading.itunes) waits.push('بيدوّر في الأغاني…');
+      if (loading.sc) waits.push('بيدوّر في ساوند كلاود…');
+      if (loading.youtube) waits.push('بيدوّر في يوتيوب…');
+      body.innerHTML = `<section class="results-block"><div class="section-head"><h2>بيدوّر…</h2></div>${trackSkeletons(4)}${waits.length ? `<p class="sc-search-hint">${esc(waits.join(' · '))}</p>` : ''}</section>`;
+      return;
+    }
+    if (!r.anyOk) {
+      renderSearchError();
+      return;
+    }
+    body.innerHTML = `<div class="state-card glass-panel"><div class="empty-ic">${icons.search}</div><h3>مفيش نتايج لـ «${esc(r.query)}»</h3><p>جرّب كلمة تانية أو اسم فنان</p></div>`;
     return;
   }
+
   const parts = [];
-  if (r.tracks.length) {
-    const key = registerList(r.tracks, 'search-tracks');
-    parts.push(`<section class="results-block"><div class="section-head"><h2>أغاني</h2><span class="section-sub">${r.tracks.length} نتيجة</span></div>${trackListHtml(r.tracks, key)}</section>`);
+  if (tracks.length) {
+    const key = registerList(tracks, 'search-tracks');
+    parts.push(`<section class="results-block"><div class="section-head"><h2>أغاني</h2><span class="section-sub">${tracks.length} نتيجة</span></div>${trackListHtml(tracks, key)}</section>`);
+  } else if (loading.audius || loading.itunes) {
+    parts.push(`<section class="results-block"><div class="section-head"><h2>أغاني</h2><span class="section-sub">بيدوّر…</span></div>${trackSkeletons(3)}</section>`);
   }
-  const ytItems = r.youtube || [];
+  if (loading.sc && !(r.scTracks || []).length) {
+    // SoundCloud's free relay is slow; keep it non-blocking and fill in when it lands.
+    parts.push(`<p class="sc-search-hint">بيدوّر في ساوند كلاود…</p>`);
+  }
   if (ytItems.length) {
     const key = registerList(ytItems, 'search-youtube');
     parts.push(`<section class="results-block"><div class="section-head"><h2>يوتيوب</h2><span class="section-sub">${ytItems.length} نتيجة</span></div>${trackListHtml(ytItems, key)}</section>`);
+  } else if (loading.youtube) {
+    parts.push(`<p class="sc-search-hint">بيدوّر في يوتيوب…</p>`);
   }
-  const albums = r.albums || [];
-  const playlists = r.playlists || [];
   if (playlists.length || albums.length) {
     const cards = `${playlists.map(playlistCardHtml).join('')}${albums.map(itunesAlbumCardHtml).join('')}`;
     parts.push(`<section class="results-block"><div class="section-head"><h2>ألبومات وقوائم</h2><span class="section-sub">${playlists.length + albums.length} نتيجة</span></div><div class="hscroll">${cards}</div></section>`);
   }
-  if (r.users.length) {
-    parts.push(`<section class="results-block"><div class="section-head"><h2>فنانين</h2></div><div class="hscroll">${r.users.map(artistCardHtml).join('')}</div></section>`);
+  if (users.length) {
+    parts.push(`<section class="results-block"><div class="section-head"><h2>فنانين</h2></div><div class="hscroll">${users.map(artistCardHtml).join('')}</div></section>`);
   }
-  const radioStations = r.radio || [];
   if (radioStations.length) {
     const key = registerList(radioStations, 'search-radio');
     parts.push(`<section class="results-block"><div class="section-head"><h2>راديو</h2><span class="section-sub">${radioStations.length} محطة</span></div>${trackListHtml(radioStations, key)}</section>`);
   }
-  const archiveItems = r.archive || [];
   if (archiveItems.length) {
     parts.push(`<section class="results-block"><div class="section-head"><h2>أرشيف</h2><span class="section-sub">${archiveItems.length} نتيجة</span></div><div class="hscroll">${archiveItems.map(archiveCardHtml).join('')}</div></section>`);
   }
@@ -579,39 +600,94 @@ async function runSearch(query) {
   }
   const seq = ++searchSeq;
   renderSearchLoading();
-  const settled = await Promise.allSettled([
-    audius.searchTracks(q, 20),
-    audius.searchPlaylists(q, 8),
-    audius.searchUsers(q, 8),
-    itunes.searchTracks(q, 15),
-    itunes.searchAlbums(q, 8),
-    radio.searchStations(q, { limit: 10 }),
-    archive.searchItems(q, 10),
-    soundcloudApi.searchSoundCloud(q, 12, { timeoutMs: 4500, backoffMs: 120 }),
-    youtubeSearch.searchYouTube(q, 12, { deadlineMs: 7000 }),
-  ]);
-  if (seq !== searchSeq || state.search.query !== q) return;
-  const val = (i) => (settled[i].status === 'fulfilled' ? settled[i].value : []);
-  const anyOk = settled.some((r) => r.status === 'fulfilled');
-  if (!anyOk) {
-    state.search.results = null;
-    renderSearchError();
-    return;
-  }
-  const audiusTracks = val(0);
-  const itunesTracks = val(3);
-  const scTracks = val(7);
-  state.search.results = {
+  // Progressive results: every source paints as soon as it lands, so a slow relay
+  // (SoundCloud's free proxy can take 10-20s) never holds up the rest.
+  const r = {
     query: q,
-    tracks: mergeSearchTracks([audiusTracks, itunesTracks, scTracks], q, { limit: 36 }),
-    playlists: val(1),
-    users: val(2),
-    albums: val(4),
-    radio: val(5),
-    archive: val(6),
-    youtube: val(8),
+    audiusTracks: [],
+    itunesTracks: [],
+    scTracks: [],
+    youtube: [],
+    playlists: [],
+    users: [],
+    albums: [],
+    radio: [],
+    archive: [],
+    loading: { audius: true, itunes: true, sc: true, youtube: true, extra: true },
+    anyOk: false,
   };
-  renderSearchResults();
+  state.search.results = r;
+  const live = () => seq === searchSeq && state.search.query === q;
+  const paint = () => {
+    if (live()) renderSearchResults();
+  };
+  const source = (key, promise, apply) => {
+    promise
+      .then((val) => {
+        if (!live()) return;
+        apply(val || []);
+        r.loading[key] = false;
+        r.anyOk = true;
+        paint();
+      })
+      .catch(() => {
+        if (!live()) return;
+        r.loading[key] = false;
+        paint();
+      });
+  };
+
+  source('audius', audius.searchTracks(q, 20), (v) => {
+    r.audiusTracks = v;
+  });
+  source('itunes', itunes.searchTracks(q, 15), (v) => {
+    r.itunesTracks = v;
+  });
+  source('youtube', youtubeSearch.searchYouTube(q, 8, { deadlineMs: 7000 }), (v) => {
+    r.youtube = v;
+  });
+  // No short timeout here: SoundCloud's working relay (allorigins /get) can take 10-20s.
+  source('sc', soundcloudApi.searchSoundCloud(q, 12), (v) => {
+    r.scTracks = v;
+  });
+
+  const extras = [
+    audius.searchPlaylists(q, 8).then((v) => {
+      if (!live()) return;
+      r.playlists = v || [];
+      r.anyOk = true;
+      paint();
+    }),
+    audius.searchUsers(q, 8).then((v) => {
+      if (!live()) return;
+      r.users = v || [];
+      r.anyOk = true;
+      paint();
+    }),
+    itunes.searchAlbums(q, 8).then((v) => {
+      if (!live()) return;
+      r.albums = v || [];
+      r.anyOk = true;
+      paint();
+    }),
+    radio.searchStations(q, { limit: 10 }).then((v) => {
+      if (!live()) return;
+      r.radio = v || [];
+      r.anyOk = true;
+      paint();
+    }),
+    archive.searchItems(q, 10).then((v) => {
+      if (!live()) return;
+      r.archive = v || [];
+      r.anyOk = true;
+      paint();
+    }),
+  ].map((p) => p.catch(() => {}));
+  Promise.allSettled(extras).then(() => {
+    if (!live()) return;
+    r.loading.extra = false;
+    paint();
+  });
 }
 
 function onSearchInput(value) {
@@ -1349,78 +1425,6 @@ async function shareCurrent() {
   copyCurrentLink();
 }
 
-/* ---------- soundcloud ---------- */
-
-function renderScSearchIdle() {
-  const body = $('#scSearchBody');
-  if (!body) return;
-  const chips = ['عمرو دياب', 'تامر حسني', 'مهرجانات', 'شيرين', 'محمد منير', 'أم كلثوم'];
-  body.innerHTML = `<div class="chips sc-chips">${chips.map((q) => `<button class="chip" type="button" data-action="sc-term" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
-    <p class="sc-search-hint">بحث مباشر في ساوند كلاود للأغاني العامة القابلة للتشغيل · أغاني كاملة</p>`;
-}
-
-function renderScSearchLoading() {
-  const body = $('#scSearchBody');
-  if (!body) return;
-  body.innerHTML = `<div class="section-head"><h2>بيدوّر في ساوند كلاود…</h2></div>${trackSkeletons(4)}`;
-}
-
-function renderScSearchError() {
-  const body = $('#scSearchBody');
-  if (!body) return;
-  body.innerHTML = `<div class="state-card glass-panel">
-    <div class="empty-ic">${icons.retry}</div>
-    <h3>تعذّر البحث في ساوند كلاود دلوقتي</h3>
-    <p>جرّبنا أكتر من طريقة ومفيش واحدة ردّت. اضغط حاول تاني أو الصق رابط مباشر</p>
-    <button class="btn-primary" type="button" data-action="sc-retry">${icons.retry} حاول تاني</button>
-  </div>`;
-}
-
-function renderScSearchResults() {
-  const body = $('#scSearchBody');
-  if (!body) return;
-  const res = state.scSearch.results || [];
-  if (!res.length) {
-    body.innerHTML = `<div class="state-card glass-panel"><div class="empty-ic">${icons.search}</div><h3>مفيش نتايج لـ «${esc(state.scSearch.query)}»</h3><p>جرّب كلمة تانية أو اسم فنان</p></div>`;
-    return;
-  }
-  const key = registerList(res, 'sc-search');
-  body.innerHTML = `<div class="section-head"><h2>نتايج ساوند كلاود</h2><span class="section-sub">${res.length} أغنية</span></div>${trackListHtml(res, key)}`;
-}
-
-async function runScSearch(q) {
-  const query = String(q || '').trim();
-  state.scSearch.query = query;
-  if (!query) {
-    state.scSearch.results = [];
-    state.scSearch.status = 'idle';
-    renderScSearchIdle();
-    return;
-  }
-  state.scSearch.status = 'loading';
-  renderScSearchLoading();
-  
-  let lastErr = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const res = await soundcloudApi.searchSoundCloud(query, 20, attempt ? { retryDelayMs: 0 } : {});
-      if (state.scSearch.query !== query) return;
-      state.scSearch.results = res;
-      state.scSearch.status = 'ready';
-      if (state.scSearch.query) store.addRecentSearch(query);
-      renderScSearchResults();
-      return;
-    } catch (err) {
-      lastErr = err;
-      if (state.scSearch.query !== query) return;
-      if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 700));
-    }
-  }
-  if (state.scSearch.query !== query) return;
-  state.scSearch.status = 'error';
-  renderScSearchError();
-}
-
 function openSettingsSheet() {
   const backdrop = $('#sheetBackdrop');
   const body = $('#sheetBody');
@@ -1437,177 +1441,24 @@ function openSettingsSheet() {
     </div>
     <div class="set-block">
       <div class="set-title">مصادر نغم</div>
-      <p class="set-note">أوديوس · آيتونز (٣٠ ثانية) · راديو مباشر · أرشيف الإنترنت · ساوند كلاود · يوتيوب (بالرابط).</p>
+      <p class="set-note">بحث واحد لكل حاجة: أوديوس · آيتونز (٣٠ ثانية) · راديو مباشر · أرشيف الإنترنت · ساوند كلاود · يوتيوب.</p>
     </div>`;
   backdrop.hidden = false;
 }
 
-function initSoundCloud() {
-  scController = new SoundCloudWidgetController({
-    frame: $('#scFrame'),
-    metaEl: $('#scMeta'),
-    toggleBtn: $('#scToggle'),
-    onPlay: () => {
-      if (player && player.playing) player.pause();
-    },
-    onState: (st) => {
-      state.sc.status = st;
-      const btn = $('#scToggle');
-      if (btn) {
-        btn.innerHTML = st === 'playing' ? icons.pause : icons.play;
-        btn.setAttribute('aria-label', st === 'playing' ? 'إيقاف ساوند كلاود' : 'تشغيل ساوند كلاود');
-      }
-      const hint = $('#scHint');
-      if (hint) {
-        hint.textContent =
-          st === 'playing'
-            ? 'شغّال من مشغل SoundCloud الرسمي'
-            : st === 'loading'
-              ? 'جاري تجهيز المشغل…'
-              : st === 'error'
-                ? 'تعذّر تشغيل الرابط ده، جرّب رابط تاني'
-                : '';
-      }
-    },
-  });
+/* ---------- link player panels (YouTube iframe + SoundCloud widget) ---------- */
 
-  const form = $('#scForm');
-  form.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const input = $('#scInput');
-    const url = input.value.trim();
-    const errEl = $('#scError');
-    if (!isValidSoundCloudUrl(url)) {
-      errEl.textContent = 'الرابط مش رابط SoundCloud صحيح. الصق رابط أغنية أو قائمة زي https://soundcloud.com/artist/track';
-      errEl.hidden = false;
-      return;
-    }
-    errEl.hidden = true;
-    $('#scResult').hidden = false;
-    const scOpen = $('#scOpen');
-    if (scOpen) {
-      scOpen.href = url;
-      scOpen.hidden = false;
-    }
-    $('#scTitle').textContent = 'جاري التحميل…';
-    $('#scAuthor').textContent = '';
-    $('#scThumb').innerHTML = '';
-    $('#scHint').textContent = 'جاري تجهيز المشغل…';
-    if (player && player.playing) player.pause();
-    scController.mount(url);
-    const meta = await fetchSoundCloudMeta(url);
-    if (meta) {
-      $('#scTitle').textContent = meta.title || 'أغنية ساوند كلاود';
-      $('#scAuthor').textContent = meta.author ? `على SoundCloud · ${meta.author}` : 'على SoundCloud';
-      const thumb = safeUrl(meta.thumbnail);
-      $('#scThumb').innerHTML = thumb
-        ? `<img src="${esc(thumb)}" alt="" loading="lazy">`
-        : `<div class="art art-ph">${icons.cloud}</div>`;
-    } else {
-      $('#scTitle').textContent = 'مشغل ساوند كلاود';
-      $('#scAuthor').textContent = 'لو المشغل ظهر تمام فالرابط شغال';
-      $('#scThumb').innerHTML = `<div class="art art-ph">${icons.cloud}</div>`;
-    }
-  });
-
-  const searchInput = $('#scSearchInput');
-  const searchClear = $('#scSearchClear');
-  if (searchInput) {
-    scDebouncer = new Debouncer(420);
-    searchInput.addEventListener('input', () => {
-      const val = searchInput.value;
-      if (searchClear) searchClear.hidden = !val;
-      state.scSearch.query = val.trim();
-      if (!val.trim()) {
-        scDebouncer.cancel();
-        state.scSearch.results = [];
-        renderScSearchIdle();
-        return;
-      }
-      scDebouncer.schedule(() => runScSearch(val));
-    });
-    searchInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        const q = searchInput.value.trim();
-        if (q) {
-          scDebouncer.cancel();
-          runScSearch(q);
-        }
-        searchInput.blur();
-      }
-    });
+function findNextYouTube(list, fromIndex) {
+  if (!Array.isArray(list)) return null;
+  for (let i = (fromIndex || 0) + 1; i < list.length; i++) {
+    if (list[i] && list[i].source === 'youtube') return { track: list[i], index: i };
   }
-  renderScSearchIdle();
-}
-
-/* ---------- youtube ---------- */
-
-function renderYtSearchIdle() {
-  const body = $('#ytSearchBody');
-  if (!body) return;
-  const chips = ['عمرو دياب', 'تامر حسني', 'مهرجانات', 'أم كلثوم', 'محمد منير', 'شيرين'];
-  body.innerHTML = `<div class="chips sc-chips">${chips.map((q) => `<button class="chip" type="button" data-action="yt-term" data-q="${esc(q)}">${esc(q)}</button>`).join('')}</div>
-    <p class="sc-search-hint">بحث مباشر في يوتيوب · النتايج بتشغّل جوه مشغل يوتيوب الرسمي</p>`;
-}
-
-function renderYtSearchLoading() {
-  const body = $('#ytSearchBody');
-  if (!body) return;
-  body.innerHTML = `<div class="section-head"><h2>بيدوّر في يوتيوب…</h2></div>${trackSkeletons(4)}`;
-}
-
-function renderYtSearchError() {
-  const body = $('#ytSearchBody');
-  if (!body) return;
-  body.innerHTML = `<div class="state-card glass-panel">
-    <div class="empty-ic">${icons.retry}</div>
-    <h3>تعذّر البحث في يوتيوب دلوقتي</h3>
-    <p>جرّبنا أكتر من مصدر ومفيش واحد ردّ. اضغط حاول تاني أو الصق رابط مباشر</p>
-    <button class="btn-primary" type="button" data-action="yt-retry">${icons.retry} حاول تاني</button>
-  </div>`;
-}
-
-function renderYtSearchResults() {
-  const body = $('#ytSearchBody');
-  if (!body) return;
-  const res = state.ytSearch.results || [];
-  if (!res.length) {
-    body.innerHTML = `<div class="state-card glass-panel"><div class="empty-ic">${icons.search}</div><h3>مفيش نتايج لـ «${esc(state.ytSearch.query)}»</h3><p>جرّب كلمة تانية أو اسم فنان</p></div>`;
-    return;
-  }
-  const key = registerList(res, 'yt-search');
-  body.innerHTML = `<div class="section-head"><h2>نتايج يوتيوب</h2><span class="section-sub">${res.length} فيديو</span></div>${trackListHtml(res, key)}`;
-}
-
-async function runYtSearch(q) {
-  const query = String(q || '').trim();
-  state.ytSearch.query = query;
-  if (!query) {
-    state.ytSearch.results = [];
-    state.ytSearch.status = 'idle';
-    renderYtSearchIdle();
-    return;
-  }
-  state.ytSearch.status = 'loading';
-  renderYtSearchLoading();
-  try {
-    const res = await youtubeSearch.searchYouTube(query, 16);
-    if (state.ytSearch.query !== query) return;
-    state.ytSearch.results = res;
-    state.ytSearch.status = 'ready';
-    store.addRecentSearch(query);
-    renderYtSearchResults();
-  } catch {
-    if (state.ytSearch.query !== query) return;
-    state.ytSearch.status = 'error';
-    renderYtSearchError();
-  }
+  return null;
 }
 
 function showYouTubePlayer({ url, title, author, thumb }) {
-  const resultEl = $('#ytResult');
-  if (resultEl) resultEl.hidden = false;
+  const panel = $('#ytPanel');
+  if (panel) panel.hidden = false;
   const ytThumb = $('#ytThumb');
   if (ytThumb) {
     const src = safeUrl(thumb);
@@ -1625,105 +1476,172 @@ function showYouTubePlayer({ url, title, author, thumb }) {
     open.hidden = false;
   }
   const hint = $('#ytHint');
-  if (hint) hint.textContent = 'جاري تجهيز المشغل…';
+  if (hint) hint.textContent = '';
 }
 
-function playYouTubeTrack(track) {
+function playYouTubeTrack(track, list = null, index = -1) {
   if (!track || !track.youtube || !track.youtube.videoId) return;
   const url = `https://www.youtube.com/watch?v=${track.youtube.videoId}`;
-  switchTab('youtube', { push: false });
-  const input = $('#ytInput');
-  if (input) input.value = url;
-  const errEl = $('#ytError');
+  if (Array.isArray(list) && index >= 0) state.ytQueue = { list, index };
+  const errEl = $('#linkError');
   if (errEl) errEl.hidden = true;
   showYouTubePlayer({ url, title: track.title, author: track.artist, thumb: artworkUrl(track.artwork, '480x480') });
+  const nextBtn = $('#ytNextBtn');
+  if (nextBtn) nextBtn.hidden = !findNextYouTube(state.ytQueue.list, state.ytQueue.index);
   if (player && player.playing) player.pause();
   if (scController && state.sc.status === 'playing') scController.pause();
+  // Mounted synchronously inside the tap: iOS Safari starts the video only then.
   if (ytController) ytController.mount(url, { autoplay: true });
 }
 
-function initYouTube() {
-  const mountEl = $('#ytMount');
-  const form = $('#ytForm');
-  if (!mountEl || !form) return;
-  ytController = new YouTubePlayerController({
-    mountEl,
-    toggleBtn: $('#ytToggle'),
-    onPlay: () => {
-      if (player && player.playing) player.pause();
-      if (scController && state.sc.status === 'playing') scController.pause();
-    },
-    onState: (st) => {
-      state.yt.status = st;
-      const btn = $('#ytToggle');
-      if (btn) {
-        btn.innerHTML = st === 'playing' ? icons.pause : icons.play;
-        btn.setAttribute('aria-label', st === 'playing' ? 'إيقاف يوتيوب' : 'تشغيل يوتيوب');
-      }
-      const hint = $('#ytHint');
-      if (hint) {
-        hint.textContent =
-          st === 'playing'
-            ? 'شغّال من مشغل يوتيوب الرسمي'
-            : st === 'loading'
-              ? 'جاري تجهيز المشغل…'
-              : st === 'error'
-                ? 'تعذّر تشغيل الرابط ده، جرّب رابط فيديو أو قائمة تاني'
-                : '';
-      }
-    },
-  });
+function playNextYouTube() {
+  const nxt = findNextYouTube(state.ytQueue.list, state.ytQueue.index);
+  if (!nxt) {
+    showToast('مفيش نتيجة يوتيوب تانية');
+    return;
+  }
+  playYouTubeTrack(nxt.track, state.ytQueue.list, nxt.index);
+}
 
-  form.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const input = $('#ytInput');
-    const url = input.value.trim();
-    const errEl = $('#ytError');
-    const parsed = parseYouTubeUrl(url);
-    if (!parsed) {
-      errEl.textContent = 'الرابط مش رابط يوتيوب صحيح. الصق رابط فيديو أو قائمة زي https://www.youtube.com/watch?v=…';
-      errEl.hidden = false;
-      return;
+function openSoundCloudLink(url) {
+  const panel = $('#scPanel');
+  if (panel) panel.hidden = false;
+  const titleEl = $('#scTitle');
+  if (titleEl) titleEl.textContent = 'جاري التحميل…';
+  const authorEl = $('#scAuthor');
+  if (authorEl) authorEl.textContent = '';
+  const thumbEl = $('#scThumb');
+  if (thumbEl) thumbEl.innerHTML = '';
+  const hint = $('#scHint');
+  if (hint) hint.textContent = 'جاري تجهيز المشغل…';
+  const open = $('#scOpen');
+  if (open) {
+    open.href = url;
+    open.hidden = false;
+  }
+  if (player && player.playing) player.pause();
+  if (ytController && state.yt.status === 'playing') ytController.pause();
+  if (scController) scController.mount(url);
+  fetchSoundCloudMeta(url).then((meta) => {
+    if (!meta) return;
+    if (titleEl) titleEl.textContent = meta.title || 'أغنية ساوند كلاود';
+    if (authorEl) authorEl.textContent = meta.author ? `على SoundCloud · ${meta.author}` : 'على SoundCloud';
+    const thumb = safeUrl(meta.thumbnail);
+    if (thumbEl) {
+      thumbEl.innerHTML = thumb
+        ? `<img src="${esc(thumb)}" alt="" loading="lazy">`
+        : `<div class="art art-ph">${icons.cloud}</div>`;
     }
-    errEl.hidden = true;
-    showYouTubePlayer({
-      url: parsed.watchUrl,
-      title: parsed.kind === 'playlist' ? 'قائمة يوتيوب' : 'فيديو يوتيوب',
-      author: parsed.videoId && parsed.listId ? 'فيديو داخل قائمة' : parsed.kind === 'playlist' ? 'قائمة تشغيل' : 'فيديو',
-      thumb: '',
-    });
-    ytController.mount(url);
   });
+}
 
-  const searchInput = $('#ytSearchInput');
-  const searchClear = $('#ytSearchClear');
-  if (searchInput) {
-    ytDebouncer = new Debouncer(450);
-    searchInput.addEventListener('input', () => {
-      const val = searchInput.value;
-      if (searchClear) searchClear.hidden = !val;
-      state.ytSearch.query = val.trim();
-      if (!val.trim()) {
-        ytDebouncer.cancel();
-        state.ytSearch.results = [];
-        renderYtSearchIdle();
+function initPlayPanels() {
+  const ytMount = $('#ytMount');
+  if (ytMount) {
+    ytController = new YouTubePlayerController({
+      mountEl: ytMount,
+      toggleBtn: $('#ytToggle'),
+      onPlay: () => {
+        if (player && player.playing) player.pause();
+        if (scController && state.sc.status === 'playing') scController.pause();
+      },
+      onState: (st) => {
+        state.yt.status = st;
+        const btn = $('#ytToggle');
+        if (btn) {
+          btn.innerHTML = st === 'playing' ? icons.pause : icons.play;
+          btn.setAttribute('aria-label', st === 'playing' ? 'إيقاف يوتيوب' : 'تشغيل يوتيوب');
+        }
+        const hint = $('#ytHint');
+        if (hint) {
+          hint.textContent =
+            st === 'playing'
+              ? 'شغّال من مشغل يوتيوب الرسمي'
+              : st === 'loading'
+                ? 'جاري تجهيز المشغل…'
+                : '';
+        }
+      },
+      onError: (code) => {
+        const msg = friendlyYouTubeError(code);
+        const hint = $('#ytHint');
+        if (hint) hint.textContent = msg;
+        showToast(msg);
+        const nextBtn = $('#ytNextBtn');
+        if (nextBtn) nextBtn.hidden = !findNextYouTube(state.ytQueue.list, state.ytQueue.index);
+      },
+    });
+  }
+
+  const scFrame = $('#scFrame');
+  if (scFrame) {
+    scController = new SoundCloudWidgetController({
+      frame: scFrame,
+      metaEl: $('#scMeta'),
+      toggleBtn: $('#scToggle'),
+      onPlay: () => {
+        if (player && player.playing) player.pause();
+        if (ytController && state.yt.status === 'playing') ytController.pause();
+      },
+      onState: (st) => {
+        state.sc.status = st;
+        const btn = $('#scToggle');
+        if (btn) {
+          btn.innerHTML = st === 'playing' ? icons.pause : icons.play;
+          btn.setAttribute('aria-label', st === 'playing' ? 'إيقاف ساوند كلاود' : 'تشغيل ساوند كلاود');
+        }
+        const hint = $('#scHint');
+        if (hint) {
+          hint.textContent =
+            st === 'playing'
+              ? 'شغّال من مشغل SoundCloud الرسمي'
+              : st === 'loading'
+                ? 'جاري تجهيز المشغل…'
+                : st === 'error'
+                  ? 'تعذّر تشغيل الرابط ده، جرّب رابط تاني'
+                  : '';
+        }
+      },
+    });
+  }
+
+  const linkForm = $('#linkForm');
+  if (linkForm) {
+    linkForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = $('#linkInput');
+      const url = input ? input.value.trim() : '';
+      const errEl = $('#linkError');
+      if (!url) return;
+      const parsed = parseYouTubeUrl(url);
+      if (parsed) {
+        if (errEl) errEl.hidden = true;
+        state.ytQueue = { list: [], index: -1 };
+        showYouTubePlayer({
+          url: parsed.watchUrl,
+          title: parsed.kind === 'playlist' ? 'قائمة يوتيوب' : 'فيديو يوتيوب',
+          author: parsed.kind === 'playlist' ? 'قائمة تشغيل' : 'فيديو',
+          thumb: '',
+        });
+        const nextBtn = $('#ytNextBtn');
+        if (nextBtn) nextBtn.hidden = true;
+        if (player && player.playing) player.pause();
+        if (scController && state.sc.status === 'playing') scController.pause();
+        if (ytController) ytController.mount(url, { autoplay: true });
         return;
       }
-      ytDebouncer.schedule(() => runYtSearch(val));
-    });
-    searchInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        const q = searchInput.value.trim();
-        if (q) {
-          ytDebouncer.cancel();
-          runYtSearch(q);
-        }
-        searchInput.blur();
+      if (isValidSoundCloudUrl(url)) {
+        if (errEl) errEl.hidden = true;
+        openSoundCloudLink(url);
+        return;
+      }
+      if (errEl) {
+        errEl.textContent = 'الصق رابط يوتيوب أو ساوند كلاود صحيح';
+        errEl.hidden = false;
       }
     });
   }
-  renderYtSearchIdle();
+  preloadYouTubeApi();
 }
 
 /* ---------- global actions ---------- */
@@ -1743,7 +1661,7 @@ function handleAction(el) {
       if (!list || !list[index]) return;
       if (state.tab === 'search' && state.search.query) store.addRecentSearch(state.search.query);
       if (list[index].source === 'youtube') {
-        playYouTubeTrack(list[index]);
+        playYouTubeTrack(list[index], list, index);
         break;
       }
       player.playList(list, index);
@@ -1899,6 +1817,41 @@ function handleAction(el) {
       submitSearchTerm(q);
       break;
     }
+    case 'toggle-link': {
+      const form = $('#linkForm');
+      if (form) {
+        form.hidden = !form.hidden;
+        const errEl = $('#linkError');
+        if (errEl && form.hidden) errEl.hidden = true;
+        if (!form.hidden) {
+          const inp = $('#linkInput');
+          if (inp) inp.focus();
+        }
+      }
+      break;
+    }
+    case 'yt-next':
+      playNextYouTube();
+      break;
+    case 'close-yt-panel': {
+      if (ytController) {
+        ytController.pause();
+        ytController.destroyPlayer();
+      }
+      const p = $('#ytPanel');
+      if (p) p.hidden = true;
+      state.yt.status = 'idle';
+      break;
+    }
+    case 'close-sc-panel': {
+      if (scController) scController.pause();
+      const fr = $('#scFrame');
+      if (fr) fr.src = 'about:blank';
+      const p = $('#scPanel');
+      if (p) p.hidden = true;
+      state.sc.status = 'idle';
+      break;
+    }
     case 'sc-toggle': {
       if (!scController.toggle()) {
         const hint = $('#scHint');
@@ -1911,60 +1864,6 @@ function handleAction(el) {
         const hint = $('#ytHint');
         if (hint) hint.textContent = 'استخدم أزرار المشغل نفسه للتشغيل';
       }
-      break;
-    }
-    case 'sc-term': {
-      const q = el.dataset.q || '';
-      const input = $('#scSearchInput');
-      if (input) input.value = q;
-      const clear = $('#scSearchClear');
-      if (clear) clear.hidden = false;
-      if (scDebouncer) scDebouncer.cancel();
-      runScSearch(q);
-      break;
-    }
-    case 'sc-retry':
-      runScSearch(state.scSearch.query);
-      break;
-    case 'yt-term': {
-      const q = el.dataset.q || '';
-      const input = $('#ytSearchInput');
-      if (input) input.value = q;
-      const clear = $('#ytSearchClear');
-      if (clear) clear.hidden = false;
-      if (ytDebouncer) ytDebouncer.cancel();
-      runYtSearch(q);
-      break;
-    }
-    case 'yt-retry':
-      runYtSearch(state.ytSearch.query);
-      break;
-    case 'yt-search-clear': {
-      const input = $('#ytSearchInput');
-      if (input) {
-        input.value = '';
-        input.focus();
-      }
-      const clear = $('#ytSearchClear');
-      if (clear) clear.hidden = true;
-      if (ytDebouncer) ytDebouncer.cancel();
-      state.ytSearch.query = '';
-      state.ytSearch.results = [];
-      renderYtSearchIdle();
-      break;
-    }
-    case 'sc-clear': {
-      const input = $('#scSearchInput');
-      if (input) {
-        input.value = '';
-        input.focus();
-      }
-      const clear = $('#scSearchClear');
-      if (clear) clear.hidden = true;
-      if (scDebouncer) scDebouncer.cancel();
-      state.scSearch.query = '';
-      state.scSearch.results = [];
-      renderScSearchIdle();
       break;
     }
     case 'open-settings':
@@ -2125,8 +2024,7 @@ function init() {
   document.documentElement.dataset.theme = settings.theme;
   player.setQuality(settings.quality);
   bindPlayerEvents();
-  initSoundCloud();
-  initYouTube();
+  initPlayPanels();
   bindGlobalEvents();
   history.replaceState({ tab: 'home' }, '');
   switchTab('home', { push: false });
