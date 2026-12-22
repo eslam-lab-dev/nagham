@@ -1,6 +1,6 @@
 // sw.js — SHO-fy service worker: offline app shell, cache-first for same-origin assets.
 
-const VERSION = 'nagham-v14';
+const VERSION = 'nagham-v15';
 const SHELL = [
   './',
   './index.html',

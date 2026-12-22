@@ -1,7 +1,7 @@
 // js/artists.js — «الفنانين اللي بتحبهم»: curated artists, liked/disliked prefs,
 // artist artwork (YouTube thumbnails, free, no key) and cached artist songs (YouTube).
 
-import { searchYouTube } from './youtube-search.js';
+import { searchYouTube, INVIDIOUS_INSTANCES } from './youtube-search.js';
 
 export const FEATURED_ARTISTS = [
   { id: 'amr-diab', name: 'عمرو دياب', query: 'عمرو دياب' },
@@ -81,13 +81,19 @@ function youTubeThumb(videoId) {
   return `https://i.ytimg.com/vi/${id}/hqdefault.jpg`;
 }
 
+const pendingArt = new Map();
+
 export async function artistArtwork(name, opts = {}) {
   const key = String(name || '').trim();
   if (!key) return '';
   const artist = FEATURED_ARTISTS.find((a) => a.name === key || a.query === key) || { id: 'q:' + key, name: key, query: key };
   const store = readJson(ART_KEY, {});
   const hit = store[key];
-  if (!opts.force && hit && hit.url && Date.now() - (hit.at || 0) < ART_TTL) return hit.url;
+  if (!opts.force && hit) {
+    if (hit.url && Date.now() - (hit.at || 0) < ART_TTL) return hit.url;
+    // A recent miss is remembered for 30 minutes so failed artists are not retried in a loop.
+    if (!hit.url && Date.now() - (hit.at || 0) < 30 * 60 * 1000) return '';
+  }
 
   // 1) Reuse already-cached songs for this artist.
   const songs = readJson(SONGS_KEY, {});
@@ -102,20 +108,31 @@ export async function artistArtwork(name, opts = {}) {
     }
   }
 
-  // 2) Otherwise ask the same keyless YouTube search for the artist's top video.
-  try {
-    const list = await searchYouTube(artistQuery(artist), 3, { deadlineMs: opts.deadlineMs || 6500 });
-    const vid = (list || []).find((t) => t && t.youtube && t.youtube.videoId);
-    const url = vid ? youTubeThumb(vid.youtube.videoId) : '';
-    if (url) {
-      store[key] = { url, at: Date.now() };
+  if (pendingArt.has(key)) return pendingArt.get(key);
+  const job = (async () => {
+    // 2) Lightweight Invidious search only (no HTML page proxies: those download whole
+    // YouTube pages and can exhaust memory on iOS). Short deadline, one result.
+    try {
+      const list = await searchYouTube(artistQuery(artist), 1, {
+        invidious: INVIDIOUS_INSTANCES.slice(0, 2),
+        piped: [],
+        proxies: [],
+        deadlineMs: opts.deadlineMs || 3500,
+        timeoutMs: 2500,
+      });
+      const vid = (list || []).find((t) => t && t.youtube && t.youtube.videoId);
+      const url = vid ? youTubeThumb(vid.youtube.videoId) : '';
+      store[key] = { url: url || '', at: Date.now() };
       writeJson(ART_KEY, store);
       return url;
+    } catch {
+      store[key] = { url: '', at: Date.now() };
+      writeJson(ART_KEY, store);
+      return '';
     }
-  } catch {
-    /* no art */
-  }
-  return hit && hit.url ? hit.url : '';
+  })().catch(() => '').finally(() => pendingArt.delete(key));
+  pendingArt.set(key, job);
+  return job;
 }
 
 // Artist songs via the existing keyless YouTube search, cached for a few hours.
