@@ -1,6 +1,5 @@
-// js/youtube.js — YouTube playback via the free, keyless official IFrame Player API (by link).
-// There is no free, keyless, CORS-enabled YouTube search API: search uses the YouTube Data
-// API, which needs a Google Cloud API key and quota. This module only embeds a pasted link.
+// js/youtube.js — YouTube playback via the free, keyless official IFrame Player API.
+// Search lives in js/youtube-search.js (Invidious/Piped public JSON APIs, keyless).
 
 import { parseYouTubeUrl } from './catalog.js';
 
@@ -43,11 +42,13 @@ export class YouTubePlayerController {
     this.onState = onState || (() => {});
     this.player = null;
     this.url = '';
+    this.videoId = '';
     this.state = 'idle';
     this.token = 0;
+    this.autoplay = false;
   }
 
-  async mount(input) {
+  async mount(input, { autoplay = false } = {}) {
     const parsed = parseYouTubeUrl(input);
     if (!parsed) {
       this.state = 'error';
@@ -55,6 +56,8 @@ export class YouTubePlayerController {
       return false;
     }
     this.url = parsed.watchUrl;
+    this.videoId = parsed.videoId || '';
+    this.autoplay = !!autoplay;
     this.state = 'loading';
     this.onState('loading');
     this.destroyPlayer();
@@ -81,6 +84,7 @@ export class YouTubePlayerController {
       modestbranding: 1,
       controls: 1,
       enablejsapi: 1,
+      autoplay: this.autoplay ? 1 : 0,
       origin: window.location.origin,
     };
     const options = {
@@ -94,6 +98,14 @@ export class YouTubePlayerController {
           if (this.state === 'loading') {
             this.state = 'ready';
             this.onState('ready');
+          }
+          // Autoplay needs a user gesture on iOS; the tap that opened this track counts.
+          if (this.autoplay && this.player && typeof this.player.playVideo === 'function') {
+            try {
+              this.player.playVideo();
+            } catch {
+              /* noop */
+            }
           }
         },
         onStateChange: (e) => {
@@ -138,6 +150,16 @@ export class YouTubePlayerController {
         /* noop */
       }
       this.player = null;
+    }
+  }
+
+  play() {
+    if (!this.player) return false;
+    try {
+      this.player.playVideo();
+      return true;
+    } catch {
+      return false;
     }
   }
 

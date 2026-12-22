@@ -1,6 +1,6 @@
 // sw.js — Nagham service worker: offline app shell, network-first for API.
 
-const VERSION = 'nagham-v3';
+const VERSION = 'nagham-v4';
 const SHELL = [
   './',
   './index.html',
@@ -18,6 +18,7 @@ const SHELL = [
   './js/soundcloud.js',
   './js/soundcloud-api.js',
   './js/youtube.js',
+  './js/youtube-search.js',
   './js/icons.js',
   './manifest.webmanifest',
   './icons/icon.svg',
