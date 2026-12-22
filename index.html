@@ -19,27 +19,22 @@
   <link rel="stylesheet" href="./styles.css">
   <link rel="stylesheet" href="./styles-extra.css">
   <link rel="stylesheet" href="./styles-v2.css">
-  <script>try{if(navigator.audioSession)navigator.audioSession.type='playback';}catch(e){}document.addEventListener('touchstart',function(){try{if(navigator.audioSession)navigator.audioSession.type='playback';}catch(e){}},{passive:true});</script>
+  <script>try{localStorage.setItem('nagham:search_source','all');}catch(e){}try{if(navigator.audioSession)navigator.audioSession.type='playback';}catch(e){}document.addEventListener('touchstart',function(){try{if(navigator.audioSession)navigator.audioSession.type='playback';}catch(e){}},{passive:true});</script>
   <link rel="stylesheet" href="./js/ui-bg.css">
+  <link rel="stylesheet" href="./js/ui-fresh.css">
 </head>
 <body>
   <div class="aurora" aria-hidden="true"><i class="a1"></i><i class="a2"></i><i class="a3"></i></div>
-
   <div id="app" class="app">
     <header class="topbar" id="topbar">
       <button class="icon-btn glass-btn" id="backBtn" type="button" data-action="back" aria-label="رجوع" hidden><span data-icon="back"></span></button>
-      <div class="brand" id="brand">
-        <span class="brand-mark" aria-hidden="true"><img src="./icons/logo-mark.png" alt=""></span>
-        <span class="brand-name">SHO-fy</span>
-      </div>
+      <div class="brand" id="brand"><span class="brand-mark" aria-hidden="true"><img src="./icons/logo-mark.png" alt=""></span><span class="brand-name">SHO-fy</span></div>
       <h1 class="topbar-title" id="topbarTitle" hidden></h1>
       <span class="topbar-spacer" aria-hidden="true"></span>
       <button class="icon-btn glass-btn" id="settingsBtn" type="button" data-action="open-settings" aria-label="الإعدادات"><span data-icon="spark"></span></button>
     </header>
-
     <main id="main" class="main">
       <section id="view-home" class="view" aria-label="الرئيسية"></section>
-
       <section id="view-search" class="view" aria-label="بحث" hidden>
         <div class="search-wrap">
           <div class="search-box glass-field">
@@ -59,19 +54,13 @@
         <p id="linkError" class="sc-error" role="alert" hidden></p>
         <div id="searchBody" class="search-body"></div>
       </section>
-
       <section id="view-library" class="view" aria-label="المكتبة" hidden></section>
-
       <section id="view-page" class="view view-page" aria-label="صفحة" hidden></section>
     </main>
-
     <div id="ytPanel" class="play-panel glass-panel" hidden>
       <div class="pp-head">
         <div class="sc-meta-thumb" id="ytThumb"></div>
-        <div class="sc-meta-text">
-          <div class="sc-meta-title" id="ytTitle">—</div>
-          <div class="sc-meta-author" id="ytAuthor"></div>
-        </div>
+        <div class="sc-meta-text"><div class="sc-meta-title" id="ytTitle">—</div><div class="sc-meta-author" id="ytAuthor"></div></div>
         <button class="icon-btn glass-btn" id="ytToggle" type="button" data-action="yt-toggle" aria-label="تشغيل / إيقاف يوتيوب"><span data-icon="play"></span></button>
         <button class="icon-btn glass-btn" type="button" data-action="close-yt-panel" aria-label="إغلاق مشغل يوتيوب"><span data-icon="close"></span></button>
       </div>
@@ -82,28 +71,22 @@
       </div>
       <p class="sc-hint" id="ytHint"></p>
     </div>
-
     <div id="miniPlayer" class="mini glass-bar" hidden>
       <div class="mini-progress" aria-hidden="true"><span id="miniProgress"></span></div>
       <div class="mini-row">
         <button class="mini-info" type="button" data-action="open-player" aria-label="فتح المشغل">
           <span class="mini-art" id="miniArt"></span>
-          <span class="mini-text">
-            <span class="mini-title" id="miniTitle">—</span>
-            <span class="mini-artist" id="miniArtist"></span>
-          </span>
+          <span class="mini-text"><span class="mini-title" id="miniTitle">—</span><span class="mini-artist" id="miniArtist"></span></span>
         </button>
         <button class="mini-btn" id="miniPlay" type="button" data-action="toggle-play" aria-label="تشغيل / إيقاف"><span data-icon="play"></span></button>
         <button class="mini-btn" type="button" data-action="next" aria-label="التالي"><span data-icon="next"></span></button>
       </div>
     </div>
-
     <nav class="tabbar glass-bar" aria-label="التنقل الرئيسي">
       <button class="tab is-active" type="button" data-action="tab" data-tab="home" aria-label="الرئيسية"><span class="tab-ic" data-icon="home"></span><span class="tab-label">الرئيسية</span></button>
       <button class="tab" type="button" data-action="tab" data-tab="search" aria-label="بحث"><span class="tab-ic" data-icon="search"></span><span class="tab-label">بحث</span></button>
       <button class="tab" type="button" data-action="tab" data-tab="library" aria-label="المكتبة"><span class="tab-ic" data-icon="library"></span><span class="tab-label">المكتبة</span></button>
     </nav>
-
     <div id="nowPlaying" class="np" role="dialog" aria-modal="true" aria-label="يعزف الآن" hidden>
       <div class="np-bg" id="npBg" aria-hidden="true"></div>
       <div class="np-grab" id="npGrab" aria-label="اسحب لأسفل للإغلاق"><span></span></div>
@@ -113,20 +96,12 @@
           <div class="np-label"><span>يعزف الآن</span><small>من SHO-fy</small></div>
           <button class="icon-btn glass-btn" type="button" data-action="share" aria-label="مشاركة الأغنية"><span data-icon="share"></span></button>
         </div>
-        <div class="np-art-wrap">
-          <div class="np-art" id="npArt"></div>
-        </div>
+        <div class="np-art-wrap"><div class="np-art" id="npArt"></div></div>
         <div class="np-meta">
-          <div class="np-text">
-            <div class="np-title" id="npTitle">—</div>
-            <div class="np-artist" id="npArtist"></div>
-          </div>
+          <div class="np-text"><div class="np-title" id="npTitle">—</div><div class="np-artist" id="npArtist"></div></div>
           <button class="np-like" id="npLike" type="button" data-action="like-current" aria-label="إعجاب" aria-pressed="false"><span data-icon="heart"></span></button>
         </div>
-        <div class="np-scrub">
-          <input id="seek" class="range" type="range" min="0" max="1000" step="1" value="0" aria-label="شريط التقدم">
-          <div class="np-times"><span id="curTime">0:00</span><span id="durTime">0:00</span></div>
-        </div>
+        <div class="np-scrub"><input id="seek" class="range" type="range" min="0" max="1000" step="1" value="0" aria-label="شريط التقدم"><div class="np-times"><span id="curTime">0:00</span><span id="durTime">0:00</span></div></div>
         <div class="np-controls">
           <button class="np-ctl" id="shuffleBtn" type="button" data-action="shuffle" aria-label="خلط عشوائي" aria-pressed="false"><span data-icon="shuffle"></span></button>
           <button class="np-ctl" type="button" data-action="prev" aria-label="الأغنية السابقة"><span data-icon="prev"></span></button>
@@ -141,25 +116,19 @@
         </div>
       </div>
     </div>
-
     <div id="sheetBackdrop" class="sheet-backdrop" hidden>
       <div class="sheet glass-panel" role="dialog" aria-modal="true" aria-label="إضافة إلى قائمة">
         <div class="sheet-handle" aria-hidden="true"></div>
-        <div class="sheet-head">
-          <h3 id="sheetTitle">إضافة إلى قائمة</h3>
-          <button class="icon-btn" type="button" data-action="close-sheet" aria-label="إغلاق"><span data-icon="close"></span></button>
-        </div>
+        <div class="sheet-head"><h3 id="sheetTitle">إضافة إلى قائمة</h3><button class="icon-btn" type="button" data-action="close-sheet" aria-label="إغلاق"><span data-icon="close"></span></button></div>
         <div id="sheetBody" class="sheet-body"></div>
       </div>
     </div>
-
     <div id="artistOnboard" class="onboard" hidden></div>
-
     <div id="toast" class="toast glass-bar" role="status" aria-live="polite" hidden></div>
   </div>
-
   <audio id="audio" class="engine-el" preload="metadata" playsinline webkit-playsinline x5-playsinline aria-hidden="true" tabindex="-1"></audio>
-
+  <iframe id="scFrame" hidden src="about:blank" title="" aria-hidden="true"></iframe>
   <script type="module" src="./app.js"></script>
+  <script type="module" src="./js/fixes.js"></script>
 </body>
 </html>

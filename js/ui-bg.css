@@ -1,4 +1,4 @@
-/* ui-bg.css — background playback + drag-to-close sheet */
+/* ui-bg.css — background playback, drag-to-close sheet, no source chooser */
 .np.dragging { transition: none; }
 .np.dragging .np-inner { transition: none; }
 .np-grab { position:absolute; top:calc(var(--safe-t) + 4px); left:0; right:0; height:34px; z-index:6; display:flex; align-items:center; justify-content:center; touch-action:none; cursor:grab; -webkit-user-select:none; user-select:none; }
@@ -9,3 +9,4 @@
 .np-bottom { flex-wrap: wrap; }
 .np-pill-close { background: rgba(255,255,255,.16); border-color: rgba(255,255,255,.24); }
 .engine-el { position: fixed; left: -10px; bottom: -10px; width: 2px; height: 2px; opacity: .01; pointer-events: none; z-index: -1; }
+.seg { display: none !important; }
