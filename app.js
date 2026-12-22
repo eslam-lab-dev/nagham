@@ -1,4 +1,4 @@
-// app.js — SHO-fy UI: tabs, home, search, library, pages, soundcloud, now playing.
+// app.js — SHO-fy UI. Sources: YouTube (audio only) + SoundCloud + قرآن وأناشيد وخطب + إذاعة القرآن الكريم من القاهرة.
 
 import {
   artworkUrl,
@@ -9,16 +9,14 @@ import {
   isValidSoundCloudUrl,
   Debouncer,
 } from './js/core.js';
-import { SOURCE_LABELS, ARABIC_ITUNES_TERMS, mergeSearchTracks, parseYouTubeUrl } from './js/catalog.js';
-import * as audius from './js/audius.js';
-import * as itunes from './js/itunes.js';
-import * as radio from './js/radio.js';
-import * as archive from './js/archive.js';
+import { SOURCE_LABELS, parseYouTubeUrl } from './js/catalog.js';
 import * as soundcloudApi from './js/soundcloud-api.js';
+import * as artists from './js/artists.js';
+import { prefetchYouTubeAudioStream } from './js/youtube-stream.js';
 import { store } from './js/store.js';
 import { Player } from './js/player.js';
 import { SoundCloudWidgetController, fetchSoundCloudMeta } from './js/soundcloud.js';
-import { YouTubePlayerController, friendlyYouTubeError, preloadYouTubeApi } from './js/youtube.js';
+import { preloadYouTubeApi } from './js/youtube.js';
 import * as youtubeSearch from './js/youtube-search.js';
 import { icons } from './js/icons.js';
 
@@ -26,8 +24,10 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 
 const TABS = ['home', 'search', 'library'];
-const HOME_CACHE_KEY = 'nagham:home:v3';
+const HOME_CACHE_KEY = 'nagham:home:v4';
 const SETTINGS_KEY = 'nagham:settings:v1';
+const SEARCH_SOURCE_KEY = 'nagham:search_source';
+const SC_HOME_QUERY = 'عمرو دياب';
 const THEMES = [
   ['glass', 'SHO-fy الزجاجي'],
   ['spotify', 'سبوتيفاي'],
@@ -39,8 +39,29 @@ const QUALITIES = [
   ['balanced', 'متوازن ~128'],
   ['high', 'عالي ~160'],
 ];
-const SC_HOME_QUERY = 'عمرو دياب';
-const SEARCH_SOURCE_KEY = 'nagham:search_source';
+const QURAN_RADIO = {
+  id: 'quran-radio-cairo',
+  title: 'إذاعة القرآن الكريم من القاهرة',
+  artist: 'بث مباشر',
+  source: 'radio',
+  streamUrl: 'https://stream.radiojar.com/8s5u5tpdtwzuv',
+  isLive: true,
+  streamable: true,
+  artwork: null,
+};
+const QURAN_CATEGORIES = [
+  { id: 'quran', title: 'قرآن كريم', sub: 'تلاوات خاشعة', query: 'قرآن كريم تلاوة' },
+  { id: 'anasheed', title: 'أناشيد', sub: 'أناشيد إسلامية', query: 'أناشيد إسلامية' },
+  { id: 'khutba', title: 'خطب', sub: 'خطب الجمعة', query: 'خطب الجمعة' },
+];
+const BROWSE = [
+  { label: 'طرب', q: 'طرب' },
+  { label: 'راب', q: 'rap' },
+  { label: 'مهرجانات', q: 'مهرجانات' },
+  { label: 'قرآن', q: 'قرآن كريم' },
+  { label: 'أناشيد', q: 'أناشيد إسلامية' },
+  { label: 'خطب', q: 'خطب الجمعة' },
+];
 
 function loadSearchSource() {
   try {
@@ -73,49 +94,31 @@ function saveSettings() {
   }
 }
 
-const BROWSE = [
-  { label: 'طرب', q: 'طرب' },
-  { label: 'راب', q: 'rap' },
-  { label: 'مهرجانات', q: 'مهرجانات' },
-  { label: 'هادئة', q: 'chill' },
-  { label: 'هيب هوب', q: 'hip hop' },
-  { label: 'إلكترونية', q: 'electronic' },
-];
-
 const state = {
   tab: 'home',
   page: null,
-  home: {
-    status: 'idle',
-    tracks: [],
-    playlists: [],
-    artists: [],
-    arabic: { tracks: [], radio: [], archive: [], sc: [] },
-    cacheAt: 0,
-    sessionLoaded: false,
-  },
-  search: { query: '', results: null, status: 'idle', source: loadSearchSource() },
+  home: { status: 'idle', sc: [], cacheAt: 0, sessionLoaded: false },
+  favArtists: artists.loadArtistPrefs(),
+  artistArt: {},
+  artistSongs: new Map(),
+  likedSongs: { status: 'idle', tracks: [] },
+  search: { query: '', results: null, source: loadSearchSource() },
   sc: { status: 'idle' },
   yt: { status: 'idle' },
-  ytQueue: { list: [], index: -1 },
   seeking: false,
   toastTimer: null,
 };
 
 const listRegistry = new Map();
 const playlistRegistry = new Map();
-const artistRegistry = new Map();
-const archiveRegistry = new Map();
-const itunesAlbumRegistry = new Map();
-const archiveTracksCache = new Map();
-const itunesAlbumCache = new Map();
 let listCounter = 0;
 let player = null;
 let scController = null;
-let ytController = null;
 let homePromise = null;
 let searchSeq = 0;
 let debouncer = null;
+let artFetching = false;
+let likedSongsPromise = null;
 
 /* ---------- helpers ---------- */
 
@@ -162,8 +165,6 @@ function showToast(message) {
   }, 2400);
 }
 
-/* ---------- track / card templates ---------- */
-
 function sourceBadge(source) {
   const label = SOURCE_LABELS[source];
   return label ? `<span class="src-badge src-${esc(source)}">${esc(label)}</span>` : '';
@@ -175,8 +176,7 @@ function trackRowHtml(t, listKey, i) {
   const active = player && player.current && player.current.id === t.id;
   const bits = [];
   if (t.artist) bits.push(esc(t.artist));
-  if (t.preview) bits.push('مقطع تجربة 30 ثانية');
-  else if (t.plays && !t.isLive) bits.push(`${formatCount(t.plays)} تشغيل`);
+  if (t.plays && !t.isLive) bits.push(`${formatCount(t.plays)} تشغيل`);
   const sub = `${bits.join(' · ')}${sourceBadge(t.source)}`;
   const dur = disabled ? 'غير متاح' : t.isLive ? '<span class="live-badge">بث مباشر</span>' : formatDuration(t.duration);
   return `<div class="trow${active ? ' is-active' : ''}${disabled ? ' is-disabled' : ''}" data-track-id="${esc(t.id)}">
@@ -200,44 +200,7 @@ function playlistCardHtml(pl) {
   return `<button class="pcard" type="button" data-action="playlist" data-id="${esc(pl.id)}" aria-label="فتح قائمة ${esc(pl.name)}">
     <span class="pcard-art">${artHtml(pl.artwork, pl.name)}${count ? `<span class="pcard-count">${count} أغنية</span>` : ''}</span>
     <span class="pcard-name">${esc(pl.name)}</span>
-    <span class="pcard-sub">${esc(pl.owner || 'قائمة تشغيل')}${pl.source ? ` ${sourceBadge(pl.source)}` : ''}</span>
-  </button>`;
-}
-
-function artistCardHtml(artist) {
-  artistRegistry.set(artist.id, artist);
-  return `<button class="acard" type="button" data-action="artist" data-id="${esc(artist.id)}" aria-label="فتح صفحة الفنان ${esc(artist.name)}">
-    <span class="acard-art">${artHtml(artist.artwork, artist.name)}</span>
-    <span class="acard-name">${esc(artist.name)}</span>
-    <span class="acard-sub">فنان ${sourceBadge(artist.source || 'audius')}</span>
-  </button>`;
-}
-
-function radioCardHtml(st, listKey, i) {
-  const active = player && player.current && player.current.id === st.id;
-  return `<button class="rcard${active ? ' is-active' : ''}" type="button" data-action="track" data-list="${esc(listKey)}" data-index="${i}" aria-label="تشغيل بث ${esc(st.title)}">
-    <span class="rcard-art">${artHtml(st.artwork, st.title)}<span class="rcard-live">بث مباشر</span></span>
-    <span class="rcard-name">${esc(st.title)}</span>
-    <span class="rcard-sub">${esc(st.artist)}</span>
-  </button>`;
-}
-
-function archiveCardHtml(item) {
-  archiveRegistry.set(item.id, item);
-  return `<button class="pcard" type="button" data-action="archive" data-id="${esc(item.id)}" aria-label="فتح أرشيف ${esc(item.name)}">
-    <span class="pcard-art">${artHtml(item.artwork, item.name)}<span class="pcard-count src-badge src-archive">أرشيف</span></span>
-    <span class="pcard-name">${esc(item.name)}</span>
-    <span class="pcard-sub">${esc(item.owner || 'أرشيف الإنترنت')}</span>
-  </button>`;
-}
-
-function itunesAlbumCardHtml(al) {
-  itunesAlbumRegistry.set(al.id, al);
-  const count = al.trackCount ? `${al.trackCount} أغنية` : 'ألبوم';
-  return `<button class="pcard" type="button" data-action="itunes-album" data-id="${esc(al.id)}" aria-label="فتح ألبوم ${esc(al.name)}">
-    <span class="pcard-art">${artHtml(al.artwork, al.name)}<span class="pcard-count src-badge src-itunes">آيتونز</span></span>
-    <span class="pcard-name">${esc(al.name)}</span>
-    <span class="pcard-sub">${esc(al.owner || 'ألبوم')} · ${count}</span>
+    <span class="pcard-sub">${esc(pl.owner || 'قائمة خاصة')}</span>
   </button>`;
 }
 
@@ -245,11 +208,15 @@ function trackSkeletons(n = 5) {
   return `<div class="tlist">${Array.from({ length: n }, () => `<div class="skel-row"><div class="skel skel-art"></div><div class="skel-lines"><div class="skel skel-line" style="width:${45 + Math.round(Math.random() * 35)}%"></div><div class="skel skel-line short"></div></div></div>`).join('')}</div>`;
 }
 
-function cardSkeletons(n = 3) {
+function cardSkeletons(n = 4) {
   return `<div class="skel-cards">${Array.from({ length: n }, () => `<div class="skel-card"><div class="skel skel-cover"></div><div class="skel skel-line"></div><div class="skel skel-line short"></div></div>`).join('')}</div>`;
 }
 
 /* ---------- home ---------- */
+
+function isFavArtist(id) {
+  return (state.favArtists.liked || []).includes(id);
+}
 
 function heroHtml() {
   const likedCount = store.likedTracks().length;
@@ -261,121 +228,94 @@ function heroHtml() {
         <span class="q-ic">${icons.heartFill}</span>
         <span class="q-text"><span class="q-title">المفضلة</span><span class="q-sub">${likedCount ? `${likedCount} أغنية` : 'لسه فاضية'}</span></span>
       </button>
-      <button class="quick-card" type="button" data-action="play-trending">
-        <span class="q-ic">${icons.play}</span>
-        <span class="q-text"><span class="q-title">الأكثر رواجاً</span><span class="q-sub">شغّل الكل</span></span>
+      <button class="quick-card" type="button" data-action="quran-radio">
+        <span class="q-ic">${icons.spark}</span>
+        <span class="q-text"><span class="q-title">إذاعة القرآن الكريم</span><span class="q-sub">بث مباشر من القاهرة</span></span>
       </button>
     </div>
   </section>`;
 }
 
-function homeSkeleton() {
-  return `${heroHtml()}
-    <section class="section"><div class="section-head"><h2>عربي</h2><span class="section-sub">بيتجهّز…</span></div>${cardSkeletons(4)}${trackSkeletons(4)}</section>
-    <section class="section"><div class="section-head"><h2>أغاني رائجة</h2></div>${trackSkeletons(4)}</section>`;
+function favArtistCardHtml(a) {
+  const art = state.artistArt[a.name] || '';
+  const liked = isFavArtist(a.id);
+  return `<button class="favcard${liked ? ' is-liked' : ''}" type="button" data-action="fav-artist" data-id="${esc(a.id)}" aria-label="افتح صفحة ${esc(a.name)}">
+    <span class="favcard-art">${art ? `<img src="${esc(art)}" alt="" loading="lazy" decoding="async" data-art-fallback="1">` : `<span class="art art-ph">${icons.note}</span>`}${liked ? `<span class="favcard-heart">${icons.heartFill}</span>` : ''}</span>
+    <span class="favcard-name">${esc(a.name)}</span>
+  </button>`;
 }
 
-function hasArabic() {
-  const ar = state.home.arabic;
-  return !!(ar.tracks.length || ar.radio.length || ar.archive.length || (ar.sc || []).length);
+function artistRowHtml() {
+  const list = artists.FEATURED_ARTISTS.slice().sort((x, y) => {
+    const lx = isFavArtist(x.id) ? 0 : (state.favArtists.disliked || []).includes(x.id) ? 2 : 1;
+    const ly = isFavArtist(y.id) ? 0 : (state.favArtists.disliked || []).includes(y.id) ? 2 : 1;
+    return lx - ly;
+  });
+  const likedCount = (state.favArtists.liked || []).length;
+  return `<section class="section">
+    <div class="section-head"><h2>الفنانون</h2>
+      <button class="text-btn" type="button" data-action="open-onboard">${likedCount ? 'الفنانين اللي بتحبهم' : 'اختار فنانين'} </button>
+    </div>
+    <div class="hscroll">${list.map(favArtistCardHtml).join('')}</div>
+  </section>`;
 }
 
-function hasHomeContent() {
-  const h = state.home;
-  return !!(h.tracks.length || h.playlists.length || hasArabic());
+function likedRowHtml() {
+  const tracks = state.likedSongs.tracks || [];
+  if (!tracks.length) {
+    if (state.likedSongs.status === 'loading' && (state.favArtists.liked || []).length) {
+      return `<section class="section"><div class="section-head"><h2>لك</h2><span class="section-sub">بنجهّز أغانيك…</span></div>${trackSkeletons(3)}</section>`;
+    }
+    return '';
+  }
+  const key = registerList(tracks, 'home-liked-artists');
+  return `<section class="section">
+    <div class="section-head"><h2>لك</h2><span class="section-sub">أغاني الفنانين اللي بتحبهم</span></div>
+    ${trackListHtml(tracks, key)}
+  </section>`;
 }
 
-function arabicBlockHtml(ar, { compact = true } = {}) {
-  const parts = [];
-  if (ar.radio.length) {
-    const key = registerList(ar.radio, 'home-radio');
-    parts.push(`<div class="sub-head"><h3>راديو مباشر</h3><span class="section-sub">${ar.radio.length} محطة</span></div>
-      <div class="hscroll">${ar.radio.map((st, i) => radioCardHtml(st, key, i)).join('')}</div>`);
-  }
-  if (ar.tracks.length) {
-    const key = registerList(ar.tracks, 'home-arabic');
-    const limit = compact ? 10 : ar.tracks.length;
-    const list = ar.tracks.slice(0, limit);
-    parts.push(`<div class="sub-head"><h3>أغاني عربية</h3><span class="section-sub">مقاطع تجربة 30 ثانية</span></div>
-      ${trackListHtml(list, key)}`);
-  }
-  if ((ar.sc || []).length) {
-    const key = registerList(ar.sc, 'home-sc');
-    const limit = compact ? 12 : ar.sc.length;
-    parts.push(`<div class="sub-head"><h3>ساوند كلاود</h3><span class="section-sub">أغاني كاملة</span></div>
-      ${trackListHtml(ar.sc.slice(0, limit), key)}`);
-  }
-  if (ar.archive.length) {
-    parts.push(`<div class="sub-head"><h3>أرشيف عربي</h3><span class="section-sub">أغاني كاملة</span></div>
-      <div class="hscroll">${ar.archive.map(archiveCardHtml).join('')}</div>`);
-  }
-  const head = compact
-    ? `<div class="section-head"><h2>عربي</h2><button class="text-btn" type="button" data-action="open-arabic">شوف الكل</button></div>`
-    : `<div class="section-head"><h2>عربي</h2><span class="section-sub">من أكتر من مصدر مجاني</span></div>`;
-  return `<section class="section arabic-section">${head}${parts.join('')}</section>`;
+function quranCardHtml(c) {
+  return `<button class="qcard" type="button" data-action="quran-cat" data-id="${esc(c.id)}" aria-label="فتح ${esc(c.title)}">
+    <span class="qcard-ic">${c.id === 'quran' ? icons.note : c.id === 'anasheed' ? icons.spark : icons.library}</span>
+    <span class="qcard-text"><span class="qcard-title">${esc(c.title)}</span><span class="qcard-sub">${esc(c.sub)}</span></span>
+  </button>`;
 }
 
-function deriveArtists(tracks) {
-  const seen = new Map();
-  for (const t of tracks) {
-    if (!t.artistId || seen.has(t.artistId)) continue;
-    seen.set(t.artistId, {
-      id: t.artistId,
-      name: t.artist,
-      artwork: t.artistArtwork || null,
-      followers: 0,
-      trackCount: 0,
-      handle: '',
-    });
-  }
-  return Array.from(seen.values()).slice(0, 12);
+function quranSectionHtml() {
+  return `<section class="section quran-section">
+    <div class="section-head"><h2>قرآن وأناشيد وخطب</h2></div>
+    <div class="qgrid">${QURAN_CATEGORIES.map(quranCardHtml).join('')}</div>
+    <div class="qradio">${trackRowHtml(QURAN_RADIO, registerList([QURAN_RADIO], 'quran-radio'), 0)}</div>
+  </section>`;
+}
+
+function soundCloudHomeHtml() {
+  const sc = state.home.sc || [];
+  if (!sc.length) return '';
+  const key = registerList(sc, 'home-sc');
+  return `<section class="section">
+    <div class="section-head"><h2>ساوند كلاود</h2><span class="section-sub">أغاني كاملة</span></div>
+    ${trackListHtml(sc.slice(0, 12), key)}
+  </section>`;
 }
 
 function renderHome() {
   const root = $('#view-home');
-  const h = state.home;
-  if (h.status === 'idle' || h.status === 'loading') {
-    root.innerHTML = homeSkeleton();
-    return;
-  }
-  if (h.status === 'error') {
-    root.innerHTML = `${heroHtml()}
-      <div class="state-card glass-panel">
-        <div class="empty-ic">${icons.retry}</div>
-        <h3>تعذّر تحميل الموسيقى</h3>
-        <p>تأكد من الاتصال بالإنترنت وجرّب تاني</p>
-        <button class="btn-primary" type="button" data-action="retry-home">${icons.retry} حاول تاني</button>
-      </div>`;
-    return;
-  }
-  const parts = [heroHtml()];
-  if (hasArabic()) parts.push(arabicBlockHtml(h.arabic, { compact: true }));
-  if (h.tracks.length) {
-    const key = registerList(h.tracks, 'home-trending');
-    parts.push(`<section class="section">
-      <div class="section-head"><h2>أغاني رائجة</h2><span class="section-sub">هذا الأسبوع</span></div>
-      ${trackListHtml(h.tracks, key)}
-    </section>`);
-  }
-  if (h.playlists.length) {
-    parts.push(`<section class="section">
-      <div class="section-head"><h2>قوائم رائجة</h2><span class="section-sub">اختيارات المجتمع</span></div>
-      <div class="hscroll">${h.playlists.map(playlistCardHtml).join('')}</div>
-    </section>`);
-  }
-  if (h.artists.length) {
-    parts.push(`<section class="section">
-      <div class="section-head"><h2>فنانين</h2><span class="section-sub">اكتشف أصوات جديدة</span></div>
-      <div class="hscroll">${h.artists.map(artistCardHtml).join('')}</div>
-    </section>`);
-  }
-  root.innerHTML = parts.join('');
+  if (!root) return;
+  root.innerHTML = [
+    heroHtml(),
+    likedRowHtml(),
+    artistRowHtml(),
+    quranSectionHtml(),
+    soundCloudHomeHtml(),
+  ].join('');
 }
 
 function readHomeCache() {
   try {
     const raw = JSON.parse(localStorage.getItem(HOME_CACHE_KEY) || 'null');
-    if (!raw || !raw.data) return null;
+    if (!raw || !Array.isArray(raw.sc)) return null;
     return raw;
   } catch {
     return null;
@@ -384,47 +324,69 @@ function readHomeCache() {
 
 function writeHomeCache() {
   try {
-    const h = state.home;
-    localStorage.setItem(
-      HOME_CACHE_KEY,
-      JSON.stringify({
-        at: Date.now(),
-        data: {
-          tracks: h.tracks.slice(0, 20),
-          playlists: h.playlists.slice(0, 12),
-          arabic: { tracks: h.arabic.tracks, radio: h.arabic.radio, archive: h.arabic.archive, sc: h.arabic.sc || [] },
-        },
-      }),
-    );
+    localStorage.setItem(HOME_CACHE_KEY, JSON.stringify({ at: Date.now(), sc: (state.home.sc || []).slice(0, 12) }));
   } catch {
-    /* storage full or blocked: home still works from network */
+    /* storage blocked */
   }
 }
 
-function applyArabic(ar) {
-  if (!ar) return;
-  const cur = state.home.arabic;
-  if (ar.tracks && ar.tracks.length) cur.tracks = ar.tracks;
-  if (ar.radio && ar.radio.length) cur.radio = ar.radio;
-  if (ar.archive && ar.archive.length) cur.archive = ar.archive;
-  if (ar.sc && ar.sc.length) cur.sc = ar.sc;
+async function loadArtistArtworks(force = false) {
+  if (artFetching) return;
+  artFetching = true;
+  const missing = artists.FEATURED_ARTISTS.filter((a) => force || !state.artistArt[a.name]);
+  await Promise.allSettled(
+    missing.map(async (a) => {
+      const url = await artists.artistArtwork(a.query || a.name, { force });
+      if (url) {
+        state.artistArt[a.name] = url;
+        if (state.tab === 'home' && !state.page) renderHome();
+      }
+    }),
+  );
+  artFetching = false;
 }
 
-async function fetchArabic() {
-  const [itunesRes, radioRes, archiveRes, scRes] = await Promise.allSettled([
-    itunes.arabicTracks(ARABIC_ITUNES_TERMS, 6, 18),
-    radio.arabicStations(12),
-    archive.arabicItems(12),
-    soundcloudApi.searchSoundCloud(SC_HOME_QUERY, 12),
-  ]);
-  const failed = [itunesRes, radioRes, archiveRes, scRes].filter((r) => r.status === 'rejected');
-  if (failed.length === 4) throw failed[0].reason;
-  return {
-    tracks: itunesRes.status === 'fulfilled' ? itunesRes.value : [],
-    radio: radioRes.status === 'fulfilled' ? radioRes.value : [],
-    archive: archiveRes.status === 'fulfilled' ? archiveRes.value : [],
-    sc: scRes.status === 'fulfilled' ? scRes.value : [],
-  };
+async function loadLikedArtistSongs(force = false) {
+  const liked = (state.favArtists.liked || []).map((id) => artists.artistById(id)).filter(Boolean);
+  if (!liked.length) {
+    state.likedSongs = { status: 'idle', tracks: [] };
+    return;
+  }
+  if (likedSongsPromise && !force) return likedSongsPromise;
+  state.likedSongs.status = 'loading';
+  likedSongsPromise = (async () => {
+    const settled = await Promise.allSettled(liked.slice(0, 6).map((a) => artists.fetchArtistSongs(a)));
+    const seen = new Set();
+    const out = [];
+    for (const r of settled) {
+      if (r.status !== 'fulfilled' || !Array.isArray(r.value)) continue;
+      for (const t of r.value) {
+        if (!t || !t.id || seen.has(t.id)) continue;
+        seen.add(t.id);
+        out.push(t);
+      }
+    }
+    state.likedSongs = { status: 'ready', tracks: out.slice(0, 14) };
+    if (state.tab === 'home' && !state.page) renderHome();
+  })();
+  try {
+    await likedSongsPromise;
+  } finally {
+    likedSongsPromise = null;
+  }
+}
+
+async function fetchSoundCloudHome() {
+  try {
+    const sc = await soundcloudApi.searchSoundCloud(SC_HOME_QUERY, 12);
+    if (Array.isArray(sc) && sc.length) {
+      state.home.sc = sc;
+      writeHomeCache();
+      if (state.tab === 'home' && !state.page) renderHome();
+    }
+  } catch {
+    /* SoundCloud relay may be down: home still works */
+  }
 }
 
 async function loadHome(force = false) {
@@ -432,61 +394,18 @@ async function loadHome(force = false) {
   if (force) homePromise = null;
   if (homePromise) return homePromise;
   if (!force && h.sessionLoaded && h.status === 'ready') return;
-
   if (!force && !h.sessionLoaded) {
     const cached = readHomeCache();
-    if (cached && cached.data) {
-      h.tracks = Array.isArray(cached.data.tracks) ? cached.data.tracks : [];
-      h.playlists = Array.isArray(cached.data.playlists) ? cached.data.playlists : [];
-      h.artists = deriveArtists(h.tracks);
-      const ar = cached.data.arabic || {};
-      h.arabic = {
-        tracks: Array.isArray(ar.tracks) ? ar.tracks : [],
-        radio: Array.isArray(ar.radio) ? ar.radio : [],
-        archive: Array.isArray(ar.archive) ? ar.archive : [],
-        sc: Array.isArray(ar.sc) ? ar.sc : [],
-      };
+    if (cached) {
+      h.sc = cached.sc;
       h.cacheAt = Number(cached.at) || 0;
-      h.status = 'ready';
-      if (state.tab === 'home' && !state.page) renderHome();
-      if (state.page && state.page.type === 'arabic') renderArabicPage();
     }
   }
-
-  if (!hasHomeContent()) {
-    h.status = 'loading';
-    if (state.tab === 'home' && !state.page) renderHome();
-    if (state.page && state.page.type === 'arabic') renderArabicPage();
-  }
-
+  h.status = 'ready';
+  h.sessionLoaded = true;
+  if (state.tab === 'home' && !state.page) renderHome();
   homePromise = (async () => {
-    const [tracksRes, playlistsRes, itunesRes, radioRes, archiveRes, scRes] = await Promise.allSettled([
-      audius.trendingTracks(20),
-      audius.trendingPlaylists(12),
-      itunes.arabicTracks(ARABIC_ITUNES_TERMS, 6, 18),
-      radio.arabicStations(12),
-      archive.arabicItems(12),
-      soundcloudApi.searchSoundCloud(SC_HOME_QUERY, 12),
-    ]);
-    const tracks = tracksRes.status === 'fulfilled' ? tracksRes.value : [];
-    const playlists = playlistsRes.status === 'fulfilled' ? playlistsRes.value : [];
-    if (tracks.length) h.tracks = tracks;
-    if (playlists.length) h.playlists = playlists;
-    if (tracks.length || playlists.length) h.artists = deriveArtists(h.tracks);
-    applyArabic({
-      tracks: itunesRes.status === 'fulfilled' ? itunesRes.value : [],
-      radio: radioRes.status === 'fulfilled' ? radioRes.value : [],
-      archive: archiveRes.status === 'fulfilled' ? archiveRes.value : [],
-      sc: scRes.status === 'fulfilled' ? scRes.value : [],
-    });
-    h.sessionLoaded = true;
-    if (!hasHomeContent()) h.status = 'error';
-    else {
-      h.status = 'ready';
-      writeHomeCache();
-    }
-    if (state.tab === 'home' && !state.page) renderHome();
-    if (state.page && state.page.type === 'arabic') renderArabicPage();
+    await Promise.allSettled([fetchSoundCloudHome(), loadArtistArtworks(force), loadLikedArtistSongs(force)]);
   })();
   try {
     await homePromise;
@@ -502,9 +421,9 @@ function renderSearchIdle() {
   if (!body) return;
   const recent = store.recentSearches();
   body.innerHTML = `<div class="search-idle">
-    <button class="arabic-banner glass-panel" type="button" data-action="open-arabic">
+    <button class="arabic-banner glass-panel" type="button" data-action="quran-cat" data-id="quran">
       <span class="ab-ic">${icons.spark}</span>
-      <span class="ab-text"><span class="ab-title">عربي</span><span class="ab-sub">بحث واحد: أغاني · ساوند كلاود · يوتيوب · راديو · أرشيف</span></span>
+      <span class="ab-text"><span class="ab-title">قرآن وأناشيد وخطب</span><span class="ab-sub">قرآن كريم · أناشيد · خطب · إذاعة القرآن الكريم</span></span>
       <span class="ab-go">افتح</span>
     </button>
     ${recent.length ? `<div class="label-row"><h3>آخر عمليات البحث</h3><button class="text-btn" type="button" data-action="clear-recent">مسح الكل</button></div>
@@ -543,59 +462,32 @@ function renderSearchResults() {
   const seg = searchSegHtml();
   const source = state.search.source || 'all';
   const loading = r.loading || {};
-  const loadingAny = Object.values(loading).some(Boolean);
-  const tracks = mergeSearchTracks([r.audiusTracks || [], r.itunesTracks || [], r.scTracks || []], r.query, { limit: 36 });
   const scTracks = r.scTracks || [];
   const ytItems = r.youtube || [];
-  const albums = r.albums || [];
-  const playlists = r.playlists || [];
-  const users = r.users || [];
-  const radioStations = r.radio || [];
-  const archiveItems = r.archive || [];
-  const total =
-    tracks.length +
-    ytItems.length +
-    albums.length +
-    playlists.length +
-    users.length +
-    radioStations.length +
-    archiveItems.length;
 
-  // Owner asked which source he wants: الكل / ساوند كلاود / يوتيوب (last choice remembered).
-  if (source === 'soundcloud') {
-    if (!scTracks.length) {
-      if (loading.sc) {
-        body.innerHTML = `${seg}<section class="results-block"><div class="section-head"><h2>ساوند كلاود</h2><span class="section-sub">بيدوّر…</span></div>${trackSkeletons(4)}</section>`;
+  if (source === 'soundcloud' || source === 'youtube') {
+    const list = source === 'soundcloud' ? scTracks : ytItems;
+    const title = source === 'soundcloud' ? 'ساوند كلاود' : 'يوتيوب';
+    if (!list.length) {
+      if (loading[source === 'soundcloud' ? 'sc' : 'youtube']) {
+        body.innerHTML = `${seg}<section class="results-block"><div class="section-head"><h2>${title}</h2><span class="section-sub">بيدوّر…</span></div>${trackSkeletons(4)}</section>`;
       } else {
-        body.innerHTML = `${seg}<div class="state-card glass-panel"><div class="empty-ic">${icons.search}</div><h3>مفيش نتايج على ساوند كلاود لـ «${esc(r.query)}»</h3><p>جرّب «الكل» أو كلمة تانية</p></div>`;
+        body.innerHTML = `${seg}<div class="state-card glass-panel"><div class="empty-ic">${icons.search}</div><h3>مفيش نتايج على ${title} لـ «${esc(r.query)}»</h3><p>جرّب «الكل» أو كلمة تانية</p></div>`;
       }
       return;
     }
-    const key = registerList(scTracks, 'search-sc');
-    body.innerHTML = `${seg}<section class="results-block"><div class="section-head"><h2>ساوند كلاود</h2><span class="section-sub">${scTracks.length} نتيجة</span></div>${trackListHtml(scTracks, key)}</section>`;
-    return;
-  }
-  if (source === 'youtube') {
-    if (!ytItems.length) {
-      if (loading.youtube) {
-        body.innerHTML = `${seg}<section class="results-block"><div class="section-head"><h2>يوتيوب</h2><span class="section-sub">بيدوّر…</span></div>${trackSkeletons(4)}</section>`;
-      } else {
-        body.innerHTML = `${seg}<div class="state-card glass-panel"><div class="empty-ic">${icons.search}</div><h3>مفيش نتايج على يوتيوب لـ «${esc(r.query)}»</h3><p>جرّب «الكل» أو كلمة تانية</p></div>`;
-      }
-      return;
-    }
-    const key = registerList(ytItems, 'search-youtube');
-    body.innerHTML = `${seg}<section class="results-block"><div class="section-head"><h2>يوتيوب</h2><span class="section-sub">${ytItems.length} نتيجة</span></div>${trackListHtml(ytItems, key)}</section>`;
+    const key = registerList(list, 'search-' + source);
+    body.innerHTML = `${seg}<section class="results-block"><div class="section-head"><h2>${title}</h2><span class="section-sub">${list.length} نتيجة</span></div>${trackListHtml(list, key)}</section>`;
     return;
   }
 
+  const total = scTracks.length + ytItems.length;
   if (!total) {
-    if (loadingAny) {
+    if (loading.sc || loading.youtube) {
       const waits = [];
-      if (loading.audius || loading.itunes) waits.push('بيدوّر في الأغاني…');
-      if (loading.sc) waits.push('بيدوّر في ساوند كلاود…');
       if (loading.youtube) waits.push('بيدوّر في يوتيوب…');
-      body.innerHTML = `${seg}<section class="results-block"><div class="section-head"><h2>بيدوّر…</h2></div>${trackSkeletons(4)}${waits.length ? `<p class="sc-search-hint">${esc(waits.join(' · '))}</p>` : ''}</section>`;
+      if (loading.sc) waits.push('بيدوّر في ساوند كلاود…');
+      body.innerHTML = `${seg}<section class="results-block"><div class="section-head"><h2>بيدوّر…</h2></div>${trackSkeletons(4)}<p class="sc-search-hint">${esc(waits.join(' · '))}</p></section>`;
       return;
     }
     if (!r.anyOk) {
@@ -607,35 +499,17 @@ function renderSearchResults() {
   }
 
   const parts = [];
-  if (tracks.length) {
-    const key = registerList(tracks, 'search-tracks');
-    parts.push(`<section class="results-block"><div class="section-head"><h2>أغاني</h2><span class="section-sub">${tracks.length} نتيجة</span></div>${trackListHtml(tracks, key)}</section>`);
-  } else if (loading.audius || loading.itunes) {
-    parts.push(`<section class="results-block"><div class="section-head"><h2>أغاني</h2><span class="section-sub">بيدوّر…</span></div>${trackSkeletons(3)}</section>`);
-  }
-  if (loading.sc && !scTracks.length) {
-    // SoundCloud's free relay is slow; keep it non-blocking and fill in when it lands.
-    parts.push(`<p class="sc-search-hint">بيدوّر في ساوند كلاود…</p>`);
-  }
   if (ytItems.length) {
     const key = registerList(ytItems, 'search-youtube');
     parts.push(`<section class="results-block"><div class="section-head"><h2>يوتيوب</h2><span class="section-sub">${ytItems.length} نتيجة</span></div>${trackListHtml(ytItems, key)}</section>`);
   } else if (loading.youtube) {
     parts.push(`<p class="sc-search-hint">بيدوّر في يوتيوب…</p>`);
   }
-  if (playlists.length || albums.length) {
-    const cards = `${playlists.map(playlistCardHtml).join('')}${albums.map(itunesAlbumCardHtml).join('')}`;
-    parts.push(`<section class="results-block"><div class="section-head"><h2>ألبومات وقوائم</h2><span class="section-sub">${playlists.length + albums.length} نتيجة</span></div><div class="hscroll">${cards}</div></section>`);
-  }
-  if (users.length) {
-    parts.push(`<section class="results-block"><div class="section-head"><h2>فنانين</h2></div><div class="hscroll">${users.map(artistCardHtml).join('')}</div></section>`);
-  }
-  if (radioStations.length) {
-    const key = registerList(radioStations, 'search-radio');
-    parts.push(`<section class="results-block"><div class="section-head"><h2>راديو</h2><span class="section-sub">${radioStations.length} محطة</span></div>${trackListHtml(radioStations, key)}</section>`);
-  }
-  if (archiveItems.length) {
-    parts.push(`<section class="results-block"><div class="section-head"><h2>أرشيف</h2><span class="section-sub">${archiveItems.length} نتيجة</span></div><div class="hscroll">${archiveItems.map(archiveCardHtml).join('')}</div></section>`);
+  if (scTracks.length) {
+    const key = registerList(scTracks, 'search-sc');
+    parts.push(`<section class="results-block"><div class="section-head"><h2>ساوند كلاود</h2><span class="section-sub">${scTracks.length} نتيجة</span></div>${trackListHtml(scTracks, key)}</section>`);
+  } else if (loading.sc) {
+    parts.push(`<p class="sc-search-hint">بيدوّر في ساوند كلاود…</p>`);
   }
   body.innerHTML = `${seg}${parts.join('')}`;
 }
@@ -656,22 +530,7 @@ async function runSearch(query) {
   }
   const seq = ++searchSeq;
   renderSearchLoading();
-  // Progressive results: every source paints as soon as it lands, so a slow relay
-  // (SoundCloud's free proxy can take 10-20s) never holds up the rest.
-  const r = {
-    query: q,
-    audiusTracks: [],
-    itunesTracks: [],
-    scTracks: [],
-    youtube: [],
-    playlists: [],
-    users: [],
-    albums: [],
-    radio: [],
-    archive: [],
-    loading: { audius: true, itunes: true, sc: true, youtube: true, extra: true },
-    anyOk: false,
-  };
+  const r = { query: q, scTracks: [], youtube: [], loading: { sc: true, youtube: true }, anyOk: false };
   state.search.results = r;
   const live = () => seq === searchSeq && state.search.query === q;
   const paint = () => {
@@ -693,56 +552,13 @@ async function runSearch(query) {
       });
   };
 
-  source('audius', audius.searchTracks(q, 20), (v) => {
-    r.audiusTracks = v;
-  });
-  source('itunes', itunes.searchTracks(q, 15), (v) => {
-    r.itunesTracks = v;
-  });
-  source('youtube', youtubeSearch.searchYouTube(q, 8, { deadlineMs: 7000 }), (v) => {
+  source('youtube', youtubeSearch.searchYouTube(q, 12, { deadlineMs: 7000 }), (v) => {
     r.youtube = v;
+    const first = v.find((t) => t && t.youtube && t.youtube.videoId);
+    if (first) prefetchYouTubeAudioStream(first.youtube.videoId, { quality: 'data' });
   });
-  // No short timeout here: SoundCloud's working relay (allorigins /get) can take 10-20s.
   source('sc', soundcloudApi.searchSoundCloud(q, 12), (v) => {
     r.scTracks = v;
-  });
-
-  const extras = [
-    audius.searchPlaylists(q, 8).then((v) => {
-      if (!live()) return;
-      r.playlists = v || [];
-      r.anyOk = true;
-      paint();
-    }),
-    audius.searchUsers(q, 8).then((v) => {
-      if (!live()) return;
-      r.users = v || [];
-      r.anyOk = true;
-      paint();
-    }),
-    itunes.searchAlbums(q, 8).then((v) => {
-      if (!live()) return;
-      r.albums = v || [];
-      r.anyOk = true;
-      paint();
-    }),
-    radio.searchStations(q, { limit: 10 }).then((v) => {
-      if (!live()) return;
-      r.radio = v || [];
-      r.anyOk = true;
-      paint();
-    }),
-    archive.searchItems(q, 10).then((v) => {
-      if (!live()) return;
-      r.archive = v || [];
-      r.anyOk = true;
-      paint();
-    }),
-  ].map((p) => p.catch(() => {}));
-  Promise.allSettled(extras).then(() => {
-    if (!live()) return;
-    r.loading.extra = false;
-    paint();
   });
 }
 
@@ -790,14 +606,12 @@ function renderLibrary() {
       <button class="btn-glass" type="button" data-action="new-playlist">${icons.plus} قائمة جديدة</button>
     </div>`,
   ];
-
   parts.push(`<section class="section">
     <div class="section-head"><h2>المفضلة</h2><span class="section-sub">${liked.length} أغنية</span></div>
     ${liked.length
       ? trackListHtml(liked, likedKey)
       : `<div class="empty-card glass-panel"><div class="empty-ic">${icons.heart}</div><h3>لسه مفيش أغاني مفضلة</h3><p>اضغط على القلب جنب أي أغنية وهتلاقيها هنا.</p><button class="btn-primary" type="button" data-action="tab" data-tab="home">اكتشف أغاني</button></div>`}
   </section>`);
-
   const cards = playlists.map((pl) => playlistCardHtml({ ...pl, owner: 'قائمة خاصة' })).join('');
   parts.push(`<section class="section">
     <div class="section-head"><h2>قوائمك</h2><span class="section-sub">${playlists.length} قائمة</span></div>
@@ -811,11 +625,10 @@ function renderLibrary() {
         </div>`
       : `<div class="empty-card glass-panel"><div class="empty-ic">${icons.listPlus}</div><h3>اعمل أول قائمة ليك</h3><p>اجمع الأغاني اللي بتحبها في قوائم خاصة بيك.</p><button class="btn-primary" type="button" data-action="new-playlist">${icons.plus} قائمة جديدة</button></div>`}
   </section>`);
-
   root.innerHTML = parts.join('');
 }
 
-/* ---------- pages (playlist / artist) ---------- */
+/* ---------- onboarding + pages ---------- */
 
 function updateTopbar() {
   const isPage = !!state.page;
@@ -852,6 +665,177 @@ function renderPageError(title) {
   </div>`;
 }
 
+function showArtistOnboarding() {
+  const el = $('#artistOnboard');
+  if (!el) return;
+  const prefs = state.favArtists;
+  const cards = artists.FEATURED_ARTISTS.map((a) => {
+    const art = state.artistArt[a.name] || '';
+    const liked = (prefs.liked || []).includes(a.id);
+    return `<div class="ob-card${liked ? ' is-liked' : ''}" data-id="${esc(a.id)}">
+      <button class="ob-art" type="button" data-action="onboard-like" data-id="${esc(a.id)}" aria-label="بحب ${esc(a.name)}" aria-pressed="${liked}">
+        ${art ? `<img src="${esc(art)}" alt="" loading="lazy" decoding="async" data-art-fallback="1">` : `<span class="art art-ph">${icons.note}</span>`}
+        <span class="ob-check">${liked ? icons.heartFill : icons.plus}</span>
+      </button>
+      <span class="ob-name">${esc(a.name)}</span>
+    </div>`;
+  }).join('');
+  el.innerHTML = `<div class="ob-sheet glass-panel">
+    <div class="ob-head">
+      <h2>الفنانين دول بتحبهم ولا لأ؟</h2>
+      <p>دوس على اللي بتحبهم، وهنعرض أغانيهم أول ما تفتح SHO-fy</p>
+    </div>
+    <div class="ob-grid">${cards}</div>
+    <div class="ob-foot">
+      <button class="btn-primary" type="button" data-action="onboard-done">${(prefs.liked || []).length ? 'يلا نبدأ' : 'تخطي'}</button>
+    </div>
+  </div>`;
+  el.hidden = false;
+  if (!artFetching) {
+    loadArtistArtworks().then(() => {
+      if (!el.hidden) showArtistOnboarding();
+    });
+  }
+}
+
+function toggleOnboardLike(id) {
+  const prefs = state.favArtists;
+  const liked = new Set(prefs.liked || []);
+  if (liked.has(id)) liked.delete(id);
+  else liked.add(id);
+  prefs.liked = Array.from(liked);
+  prefs.disliked = (prefs.disliked || []).filter((x) => x !== id);
+  artists.saveArtistPrefs(prefs);
+  showArtistOnboarding();
+}
+
+function toggleFavArtist(id) {
+  const prefs = state.favArtists;
+  const liked = new Set(prefs.liked || []);
+  if (liked.has(id)) liked.delete(id);
+  else liked.add(id);
+  prefs.liked = Array.from(liked);
+  prefs.disliked = (prefs.disliked || []).filter((x) => x !== id);
+  artists.saveArtistPrefs(prefs);
+  if (state.page && state.page.type === 'favartist' && state.page.id === id) {
+    const a = artists.artistById(id);
+    const tracks = (state.artistSongs.get('a:' + id) || []).slice();
+    if (a) renderFavArtistPage(a, tracks);
+  }
+  loadLikedArtistSongs(true);
+  if (state.tab === 'home' && !state.page) renderHome();
+}
+
+function renderFavArtistPage(artist, tracks) {
+  const root = $('#view-page');
+  const key = registerList(tracks, 'favartist-' + artist.id);
+  const art = state.artistArt[artist.name] || '';
+  const liked = isFavArtist(artist.id);
+  $('#topbarTitle').textContent = artist.name;
+  root.innerHTML = `<div class="page-hero">
+      <div class="page-cover round">${art ? `<img class="art" src="${esc(art)}" alt="${esc(artist.name)}" data-art-fallback="1">` : `<div class="art art-ph">${icons.note}</div>`}</div>
+      <div class="page-info">
+        <div class="page-kind">فنان</div>
+        <h1>${esc(artist.name)}</h1>
+        <div class="page-sub">${tracks.length} أغنية · من يوتيوب</div>
+        <div class="page-actions">
+          <button class="btn-primary" type="button" data-action="play-list" data-list="${esc(key)}" ${tracks.length ? '' : 'disabled'}>${icons.play} شغّل الكل</button>
+          <button class="btn-glass" type="button" data-action="shuffle-list" data-list="${esc(key)}" ${tracks.length ? '' : 'disabled'}>${icons.shuffle} عشوائي</button>
+          <button class="btn-glass${liked ? ' is-on' : ''}" type="button" data-action="fav-like" data-id="${esc(artist.id)}" aria-pressed="${liked}">${liked ? icons.heartFill : icons.heart} ${liked ? 'بتحبه' : 'بحبه'}</button>
+        </div>
+      </div>
+    </div>
+    <section class="section">
+      <div class="section-head"><h2>أغانيه</h2><span class="section-sub">${tracks.length} أغنية</span></div>
+      ${tracks.length
+        ? trackListHtml(tracks, key)
+        : `<div class="empty-card glass-panel"><div class="empty-ic">${icons.note}</div><h3>مفيش أغاني متاحة دلوقتي</h3><p>جرّب تاني بعد شوية.</p></div>`}
+    </section>`;
+}
+
+async function openFavArtist(id, { push = true } = {}) {
+  const artist = artists.artistById(id);
+  if (!artist) return;
+  state.page = { type: 'favartist', id };
+  if (push) history.pushState({ page: state.page }, '');
+  hideAllViews();
+  $('#view-page').hidden = false;
+  updateTopbar();
+  const cached = state.artistSongs.get('a:' + id);
+  if (cached && cached.length) {
+    renderFavArtistPage(artist, cached);
+    window.scrollTo({ top: 0 });
+    return;
+  }
+  renderPageLoading(artist.name);
+  window.scrollTo({ top: 0 });
+  try {
+    const [tracks, art] = await Promise.all([
+      artists.fetchArtistSongs(artist).catch(() => []),
+      artists.artistArtwork(artist.query || artist.name).catch(() => state.artistArt[artist.name] || ''),
+    ]);
+    if (!state.page || state.page.type !== 'favartist' || state.page.id !== id) return;
+    if (art) state.artistArt[artist.name] = art;
+    state.artistSongs.set('a:' + id, tracks);
+    renderFavArtistPage(artist, tracks);
+  } catch {
+    if (!state.page || state.page.type !== 'favartist' || state.page.id !== id) return;
+    renderPageError('تعذّر تحميل الفنان');
+  }
+}
+
+function renderQuranPage(cat, tracks) {
+  const root = $('#view-page');
+  const key = registerList(tracks, 'quran-' + cat.id);
+  $('#topbarTitle').textContent = cat.title;
+  root.innerHTML = `<div class="page-hero quran-hero">
+      <div class="page-cover round quran-cover">${icons.spark}</div>
+      <div class="page-info">
+        <div class="page-kind">قرآن وأناشيد وخطب</div>
+        <h1>${esc(cat.title)}</h1>
+        <div class="page-sub">${esc(cat.sub)} · ${tracks.length} نتيجة</div>
+        <div class="page-actions">
+          <button class="btn-primary" type="button" data-action="play-list" data-list="${esc(key)}" ${tracks.length ? '' : 'disabled'}>${icons.play} شغّل الكل</button>
+          <button class="btn-glass" type="button" data-action="shuffle-list" data-list="${esc(key)}" ${tracks.length ? '' : 'disabled'}>${icons.shuffle} عشوائي</button>
+        </div>
+      </div>
+    </div>
+    <section class="section">
+      <div class="section-head"><h2>${esc(cat.title)}</h2><span class="section-sub">${tracks.length} نتيجة</span></div>
+      ${tracks.length
+        ? trackListHtml(tracks, key)
+        : `<div class="empty-card glass-panel"><div class="empty-ic">${icons.note}</div><h3>مفيش نتايج متاحة دلوقتي</h3><p>جرّب تاني بعد شوية.</p></div>`}
+    </section>`;
+}
+
+async function openQuranCat(id, { push = true } = {}) {
+  const cat = QURAN_CATEGORIES.find((c) => c.id === id) || QURAN_CATEGORIES[0];
+  state.page = { type: 'quran', id: cat.id };
+  if (push) history.pushState({ page: state.page }, '');
+  hideAllViews();
+  $('#view-page').hidden = false;
+  updateTopbar();
+  const cacheKey = 'q:' + cat.id;
+  const cached = state.artistSongs.get(cacheKey);
+  if (cached && cached.length && Date.now() - (state.artistSongs.get(cacheKey + ':at') || 0) < 6 * 3600 * 1000) {
+    renderQuranPage(cat, cached);
+    window.scrollTo({ top: 0 });
+    return;
+  }
+  renderPageLoading(cat.title);
+  window.scrollTo({ top: 0 });
+  try {
+    const tracks = await youtubeSearch.searchYouTube(cat.query, 14, { deadlineMs: 8000 });
+    if (!state.page || state.page.type !== 'quran' || state.page.id !== cat.id) return;
+    state.artistSongs.set(cacheKey, tracks);
+    state.artistSongs.set(cacheKey + ':at', Date.now());
+    renderQuranPage(cat, tracks);
+  } catch {
+    if (!state.page || state.page.type !== 'quran' || state.page.id !== cat.id) return;
+    renderPageError('تعذّر التحميل');
+  }
+}
+
 function renderPlaylistPage(pl, { local = false } = {}) {
   const root = $('#view-page');
   const tracks = Array.isArray(pl.tracks) ? pl.tracks : [];
@@ -863,13 +847,12 @@ function renderPlaylistPage(pl, { local = false } = {}) {
       <div class="page-info">
         <div class="page-kind">${local ? 'قائمة خاصة' : 'قائمة تشغيل'}</div>
         <h1>${esc(pl.name)}</h1>
-        <div class="page-sub">${esc(pl.owner || (local ? 'من مكتبتك' : 'على Audius'))} · ${tracks.length} أغنية</div>
+        <div class="page-sub">${esc(pl.owner || 'من مكتبتك')} · ${tracks.length} أغنية</div>
         <div class="page-actions">
           <button class="btn-primary" type="button" data-action="play-list" data-list="${esc(key)}" ${tracks.length ? '' : 'disabled'}>${icons.play} تشغيل</button>
           <button class="btn-glass" type="button" data-action="shuffle-list" data-list="${esc(key)}" ${tracks.length ? '' : 'disabled'}>${icons.shuffle} عشوائي</button>
           ${local ? `<button class="btn-glass" type="button" data-action="delete-playlist" data-id="${esc(pl.id)}">${icons.trash} حذف</button>` : ''}
         </div>
-        ${pl.description ? `<p class="page-desc">${esc(pl.description)}</p>` : ''}
       </div>
     </div>
     <section class="section">
@@ -880,31 +863,6 @@ function renderPlaylistPage(pl, { local = false } = {}) {
     </section>`;
 }
 
-function renderArtistPage(artist, tracks) {
-  const root = $('#view-page');
-  const key = registerList(tracks, 'artist-' + artist.id);
-  $('#topbarTitle').textContent = artist.name;
-  root.innerHTML = `
-    <div class="page-hero">
-      <div class="page-cover round">${artHtml(artist.artwork, artist.name, '1000x1000')}</div>
-      <div class="page-info">
-        <div class="page-kind">فنان</div>
-        <h1>${esc(artist.name)}</h1>
-        <div class="page-sub">${artist.handle ? '@' + esc(artist.handle) + ' · ' : ''}${artist.followers ? `${formatCount(artist.followers)} متابع · ` : ''}${tracks.length} أغنية</div>
-        <div class="page-actions">
-          <button class="btn-primary" type="button" data-action="play-list" data-list="${esc(key)}" ${tracks.length ? '' : 'disabled'}>${icons.play} تشغيل</button>
-          <button class="btn-glass" type="button" data-action="shuffle-list" data-list="${esc(key)}" ${tracks.length ? '' : 'disabled'}>${icons.shuffle} عشوائي</button>
-        </div>
-      </div>
-    </div>
-    <section class="section">
-      <div class="section-head"><h2>أغانيه</h2><span class="section-sub">${tracks.length} أغنية</span></div>
-      ${tracks.length
-        ? trackListHtml(tracks, key)
-        : `<div class="empty-card glass-panel"><div class="empty-ic">${icons.note}</div><h3>مفيش أغاني متاحة</h3><p>جرّب فنان تاني.</p></div>`}
-    </section>`;
-}
-
 async function openPlaylist(id, { push = true } = {}) {
   const local = store.getPlaylist(id);
   state.page = { type: 'playlist', id };
@@ -912,240 +870,27 @@ async function openPlaylist(id, { push = true } = {}) {
   hideAllViews();
   $('#view-page').hidden = false;
   updateTopbar();
-
+  window.scrollTo({ top: 0 });
   if (local) {
     renderPlaylistPage({ ...local, artwork: local.artwork || (local.tracks[0] && local.tracks[0].artwork) }, { local: true });
-    window.scrollTo({ top: 0 });
     return;
   }
-
-  const cached = playlistRegistry.get(id);
-  renderPageLoading(cached ? cached.name : '');
-  window.scrollTo({ top: 0 });
-  try {
-    const [tracks, meta] = await Promise.all([
-      audius.playlistTracks(id, 50),
-      cached && cached.name ? Promise.resolve(cached) : audius.getPlaylist(id).catch(() => null),
-    ]);
-    if (!state.page || state.page.type !== 'playlist' || state.page.id !== id) return;
-    const base = meta || cached || { id, name: 'قائمة تشغيل' };
-    const pl = {
-      ...base,
-      id,
-      tracks: tracks.length ? tracks : base.tracks || [],
-    };
-    playlistRegistry.set(id, pl);
-    renderPlaylistPage(pl);
-  } catch (err) {
-    if (!state.page || state.page.type !== 'playlist' || state.page.id !== id) return;
-    renderPageError('تعذّر تحميل القائمة');
-  }
-}
-
-async function openArtist(id, { push = true } = {}) {
-  const seed = artistRegistry.get(id) || { id, name: 'فنان', artwork: null, followers: 0, trackCount: 0, handle: '' };
-  state.page = { type: 'artist', id };
-  if (push) history.pushState({ page: state.page }, '');
-  hideAllViews();
-  $('#view-page').hidden = false;
-  updateTopbar();
-  renderPageLoading(seed.name);
-  window.scrollTo({ top: 0 });
-  try {
-    const tracks = await audius.userTracks(id, 30);
-    if (!state.page || state.page.type !== 'artist' || state.page.id !== id) return;
-    const artist = { ...seed, trackCount: tracks.length || seed.trackCount };
-    artistRegistry.set(id, artist);
-    renderArtistPage(artist, tracks);
-  } catch (err) {
-    if (!state.page || state.page.type !== 'artist' || state.page.id !== id) return;
-    renderPageError('تعذّر تحميل صفحة الفنان');
-  }
-}
-
-function renderArabicPage() {
-  const root = $('#view-page');
-  if (!root) return;
-  $('#topbarTitle').textContent = 'عربي';
-  const ar = state.home.arabic;
-  if (!hasArabic()) {
-    if (state.home.status === 'error' || state.home.sessionLoaded) {
-      root.innerHTML = `<div class="state-card glass-panel">
-        <div class="empty-ic">${icons.retry}</div>
-        <h3>مفيش محتوى عربي دلوقتي</h3>
-        <p>تأكد من الاتصال بالإنترنت وجرّب تاني</p>
-        <button class="btn-primary" type="button" data-action="retry-arabic">${icons.retry} حاول تاني</button>
-      </div>`;
-    } else {
-      root.innerHTML = `<section class="section">${cardSkeletons(4)}</section><section class="section">${trackSkeletons(6)}</section>`;
-    }
-    return;
-  }
-  root.innerHTML = arabicBlockHtml(ar, { compact: false });
-}
-
-async function openArabic({ push = true } = {}) {
-  state.page = { type: 'arabic' };
-  if (push) history.pushState({ page: state.page }, '');
-  hideAllViews();
-  $('#view-page').hidden = false;
-  updateTopbar();
-  renderArabicPage();
-  window.scrollTo({ top: 0 });
-  if (!hasArabic() && !homePromise) {
-    try {
-      const ar = await fetchArabic();
-      applyArabic(ar);
-      if (hasHomeContent()) {
-        state.home.status = 'ready';
-        writeHomeCache();
-      }
-    } catch {
-      /* renderArabicPage shows the retry state */
-    }
-    if (state.page && state.page.type === 'arabic') renderArabicPage();
-  }
-}
-
-function archiveItemFromId(id, seed) {
-  if (seed) return seed;
-  const identifier = String(id || '').replace(/^ia:/, '');
-  const art = `https://archive.org/services/img/${encodeURIComponent(identifier)}`;
-  return {
-    id: `ia:${identifier}`,
-    source: 'archive',
-    kind: 'archive-item',
-    identifier,
-    name: identifier,
-    owner: 'أرشيف الإنترنت',
-    artwork: { '150x150': art, '480x480': art, '1000x1000': art },
-  };
-}
-
-function renderArchivePage(item, info, tracks) {
-  const root = $('#view-page');
-  const key = registerList(tracks, 'archive-' + item.identifier);
-  $('#topbarTitle').textContent = item.name;
-  root.innerHTML = `
-    <div class="page-hero">
-      <div class="page-cover">${artHtml(item.artwork, item.name, '1000x1000')}</div>
-      <div class="page-info">
-        <div class="page-kind">أرشيف الإنترنت ${sourceBadge('archive')}</div>
-        <h1>${esc(item.name)}</h1>
-        <div class="page-sub">${esc(info.creator || item.owner || 'أرشيف الإنترنت')} · ${tracks.length} أغنية كاملة</div>
-        <div class="page-actions">
-          <button class="btn-primary" type="button" data-action="play-list" data-list="${esc(key)}" ${tracks.length ? '' : 'disabled'}>${icons.play} تشغيل</button>
-          <button class="btn-glass" type="button" data-action="shuffle-list" data-list="${esc(key)}" ${tracks.length ? '' : 'disabled'}>${icons.shuffle} عشوائي</button>
-        </div>
-      </div>
-    </div>
-    <section class="section">
-      <div class="section-head"><h2>الأغاني</h2><span class="section-sub">${tracks.length} أغنية</span></div>
-      ${tracks.length
-        ? trackListHtml(tracks, key)
-        : `<div class="empty-card glass-panel"><div class="empty-ic">${icons.note}</div><h3>مفيش ملفات صوتية هنا</h3><p>جرّب نتيجة تانية من الأرشيف.</p></div>`}
-    </section>`;
-}
-
-async function openArchive(id, { push = true } = {}) {
-  const seed = archiveRegistry.get(id);
-  const item = archiveItemFromId(id, seed);
-  state.page = { type: 'archive', id };
-  if (push) history.pushState({ page: state.page }, '');
-  hideAllViews();
-  $('#view-page').hidden = false;
-  updateTopbar();
-  window.scrollTo({ top: 0 });
-  const cached = archiveTracksCache.get(item.identifier);
-  if (cached) {
-    renderArchivePage(item, cached.info, cached.tracks);
-    return;
-  }
-  renderPageLoading(item.name);
-  try {
-    const res = await archive.itemTracks(item.identifier);
-    archiveTracksCache.set(item.identifier, res);
-    if (!state.page || state.page.type !== 'archive' || state.page.id !== id) return;
-    renderArchivePage(item, res.info, res.tracks);
-  } catch (err) {
-    if (!state.page || state.page.type !== 'archive' || state.page.id !== id) return;
-    renderPageError('تعذّر تحميل الأرشيف');
-  }
-}
-
-function itunesAlbumFromId(id, seed) {
-  if (seed) return seed;
-  const collectionId = String(id || '').replace(/^itunes-album:/, '');
-  return { id: `itunes-album:${collectionId}`, source: 'itunes', kind: 'itunes-album', collectionId, name: 'ألبوم', owner: '', artwork: null, trackCount: 0 };
-}
-
-function renderItunesAlbumPage(album, tracks) {
-  const root = $('#view-page');
-  const key = registerList(tracks, 'itunes-album-' + album.collectionId);
-  $('#topbarTitle').textContent = album.name;
-  root.innerHTML = `
-    <div class="page-hero">
-      <div class="page-cover">${artHtml(album.artwork, album.name, '1000x1000')}</div>
-      <div class="page-info">
-        <div class="page-kind">ألبوم · آيتونز ${sourceBadge('itunes')}</div>
-        <h1>${esc(album.name)}</h1>
-        <div class="page-sub">${esc(album.owner || 'فنان')} · ${tracks.length} أغنية · مقاطع تجربة 30 ثانية</div>
-        <div class="page-actions">
-          <button class="btn-primary" type="button" data-action="play-list" data-list="${esc(key)}" ${tracks.length ? '' : 'disabled'}>${icons.play} تشغيل</button>
-          <button class="btn-glass" type="button" data-action="shuffle-list" data-list="${esc(key)}" ${tracks.length ? '' : 'disabled'}>${icons.shuffle} عشوائي</button>
-        </div>
-      </div>
-    </div>
-    <section class="section">
-      <div class="section-head"><h2>الأغاني</h2><span class="section-sub">${tracks.length} أغنية</span></div>
-      ${tracks.length
-        ? trackListHtml(tracks, key)
-        : `<div class="empty-card glass-panel"><div class="empty-ic">${icons.note}</div><h3>مفيش أغاني متاحة</h3><p>جرّب ألبوم تاني.</p></div>`}
-    </section>`;
-}
-
-async function openItunesAlbum(id, { push = true } = {}) {
-  const seed = itunesAlbumRegistry.get(id);
-  const albumSeed = itunesAlbumFromId(id, seed);
-  state.page = { type: 'itunes-album', id };
-  if (push) history.pushState({ page: state.page }, '');
-  hideAllViews();
-  $('#view-page').hidden = false;
-  updateTopbar();
-  window.scrollTo({ top: 0 });
-  const cached = itunesAlbumCache.get(albumSeed.collectionId);
-  if (cached) {
-    renderItunesAlbumPage({ ...albumSeed, ...cached.album }, cached.tracks);
-    return;
-  }
-  renderPageLoading(albumSeed.name);
-  try {
-    const res = await itunes.lookupAlbum(albumSeed.collectionId, 50);
-    itunesAlbumCache.set(albumSeed.collectionId, res);
-    if (!state.page || state.page.type !== 'itunes-album' || state.page.id !== id) return;
-    renderItunesAlbumPage({ ...albumSeed, ...res.album }, res.tracks);
-  } catch (err) {
-    if (!state.page || state.page.type !== 'itunes-album' || state.page.id !== id) return;
-    renderPageError('تعذّر تحميل الألبوم');
-  }
+  const seed = playlistRegistry.get(id);
+  renderPlaylistPage(seed || { id, name: 'قائمة', tracks: [] });
 }
 
 function retryPage() {
   if (!state.page) return;
   if (state.page.type === 'playlist') openPlaylist(state.page.id, { push: false });
-  else if (state.page.type === 'artist') openArtist(state.page.id, { push: false });
-  else if (state.page.type === 'archive') openArchive(state.page.id, { push: false });
-  else if (state.page.type === 'itunes-album') openItunesAlbum(state.page.id, { push: false });
-  else if (state.page.type === 'arabic') openArabic({ push: false });
+  else if (state.page.type === 'favartist') openFavArtist(state.page.id, { push: false });
+  else if (state.page.type === 'quran') openQuranCat(state.page.id, { push: false });
 }
 
 function openPageRef(page, { push = true } = {}) {
   if (!page || !page.type) return;
   if (page.type === 'playlist') openPlaylist(page.id, { push });
-  else if (page.type === 'artist') openArtist(page.id, { push });
-  else if (page.type === 'archive') openArchive(page.id, { push });
-  else if (page.type === 'itunes-album') openItunesAlbum(page.id, { push });
-  else if (page.type === 'arabic') openArabic({ push });
+  else if (page.type === 'favartist') openFavArtist(page.id, { push });
+  else if (page.type === 'quran') openQuranCat(page.id, { push });
 }
 
 function closePage() {
@@ -1156,7 +901,6 @@ function closePage() {
 
 function switchTab(tab, { push = true } = {}) {
   if (!TABS.includes(tab)) tab = 'home';
-  // Switching tabs never stops playback: browsing keeps the music going.
   state.page = null;
   state.tab = tab;
   hideAllViews();
@@ -1169,7 +913,6 @@ function switchTab(tab, { push = true } = {}) {
   }
   $$('.tab').forEach((b) => b.classList.toggle('is-active', b.dataset.tab === tab));
   updateTopbar();
-
   if (tab === 'home') {
     if (state.home.status === 'idle') loadHome();
     else renderHome();
@@ -1235,12 +978,9 @@ function updateScrub() {
   const pct = dur > 0 ? Math.max(0, Math.min(100, (cur / dur) * 100)) : 0;
   if (curEl) curEl.textContent = formatDuration(cur);
   if (durEl) durEl.textContent = dur > 0 ? formatDuration(dur) : player.current ? formatDuration(player.current.duration) : '0:00';
-  if (!state.seeking) {
-    const seek = $('#seek');
-    if (seek) {
-      seek.value = String(Math.round(pct * 10));
-      seek.style.setProperty('--p', `${pct}%`);
-    }
+  if (!state.seeking && seek) {
+    seek.value = String(Math.round(pct * 10));
+    seek.style.setProperty('--p', `${pct}%`);
   }
   updateMiniProgress();
 }
@@ -1284,8 +1024,8 @@ function updateNowPlaying(track) {
   const bg = safeUrl(artworkUrl(track.artwork, '1000x1000'));
   $('#npBg').style.backgroundImage = bg ? `url("${bg.replace(/"/g, '%22')}")` : '';
   $('#npTitle').textContent = track.title;
-  $('#npArtist').textContent = track.artist;
-  document.title = `${track.title} — ${track.artist} · SHO-fy`;
+  $('#npArtist').textContent = track.artist || '';
+  document.title = `${track.title} — ${track.artist || ''} · SHO-fy`;
   updateNpLike();
   updateNpQueue();
   updateScrub();
@@ -1303,7 +1043,7 @@ function updateMini() {
   mini.hidden = false;
   setArt($('#miniArt'), t.artwork, t.title, '480x480');
   $('#miniTitle').textContent = t.title;
-  $('#miniArtist').textContent = t.artist;
+  $('#miniArtist').textContent = t.artist || '';
   updatePlayButtons();
   updateMiniProgress();
 }
@@ -1337,7 +1077,7 @@ function findTrack(id) {
   const liked = store.likedTracks().find((x) => x.id === id);
   if (liked) return liked;
   for (const pl of store.playlists()) {
-    const t = pl.tracks.find((x) => x.id === id);
+    const t = (pl.tracks || []).find((x) => x.id === id);
     if (t) return t;
   }
   return null;
@@ -1361,7 +1101,7 @@ function toggleLike(track) {
   updateLikeButtons(track.id);
   if (player.current && player.current.id === track.id) updateNpLike();
   if (!state.page && state.tab === 'library') renderLibrary();
-  if (!state.page && state.tab === 'home' && state.home.status === 'ready') renderHome();
+  if (!state.page && state.tab === 'home') renderHome();
 }
 
 function openAddSheet() {
@@ -1444,9 +1184,8 @@ function currentTrackUrl() {
   const t = player && player.current;
   if (!t) return '';
   if (t.externalUrl) return t.externalUrl;
-  if (t.permalink) {
-    return /^https?:\/\//.test(t.permalink) ? t.permalink : `https://audius.co/${t.permalink.replace(/^\/+/, '')}`;
-  }
+  if (t.youtube && t.youtube.watchUrl) return t.youtube.watchUrl;
+  if (t.sc && t.sc.permalinkUrl) return t.sc.permalinkUrl;
   return '';
 }
 
@@ -1496,62 +1235,18 @@ function openSettingsSheet() {
       <p class="set-note">الجودة الأعلى بتتطبق بس لو التراك فيه نسخة أعلى متاحة.</p>
     </div>
     <div class="set-block">
+      <div class="set-title">الفنانين اللي بتحبهم</div>
+      <p class="set-note">اختار فنانينك وهنعرض أغانيهم في الرئيسية أول حاجة.</p>
+      <button class="btn-glass" type="button" data-action="open-onboard">${icons.heartFill} عدّل الفنانين</button>
+    </div>
+    <div class="set-block">
       <div class="set-title">مصادر SHO-fy</div>
-      <p class="set-note">بحث واحد لكل حاجة: أوديوس · آيتونز (٣٠ ثانية) · راديو مباشر · أرشيف الإنترنت · ساوند كلاود · يوتيوب.</p>
+      <p class="set-note">يوتيوب (صوت بس) · ساوند كلاود · قرآن وأناشيد وخطب · إذاعة القرآن الكريم من القاهرة.</p>
     </div>`;
   backdrop.hidden = false;
 }
 
-/* ---------- link player panels (YouTube iframe + SoundCloud widget) ---------- */
-
-function findNextYouTube(list, fromIndex) {
-  if (!Array.isArray(list)) return null;
-  for (let i = (fromIndex || 0) + 1; i < list.length; i++) {
-    if (list[i] && list[i].source === 'youtube') return { track: list[i], index: i };
-  }
-  return null;
-}
-
-function showYouTubePlayer({ url, title, author, thumb }) {
-  const panel = $('#ytPanel');
-  if (panel) panel.hidden = false;
-  const ytThumb = $('#ytThumb');
-  if (ytThumb) {
-    const src = safeUrl(thumb);
-    ytThumb.innerHTML = src
-      ? `<img src="${esc(src)}" alt="" decoding="async">`
-      : `<div class="art art-ph">${icons.youtube}</div>`;
-  }
-  const titleEl = $('#ytTitle');
-  if (titleEl) titleEl.textContent = title || 'فيديو يوتيوب';
-  const authorEl = $('#ytAuthor');
-  if (authorEl) authorEl.textContent = author || '';
-  const open = $('#ytOpen');
-  if (open) {
-    open.href = url;
-    open.hidden = false;
-  }
-  const hint = $('#ytHint');
-  if (hint) hint.textContent = '';
-}
-
-function playYouTubeTrack(track, list = null, index = -1) {
-  if (!track || !track.youtube || !track.youtube.videoId) return;
-  if (Array.isArray(list) && index >= 0) state.ytQueue = { list, index };
-  const errEl = $('#linkError');
-  if (errEl) errEl.hidden = true;
-  // Audio only: the player runs an offscreen YouTube iframe, no video panel on screen.
-  if (player) player.playList([track], 0);
-}
-
-function playNextYouTube() {
-  const nxt = findNextYouTube(state.ytQueue.list, state.ytQueue.index);
-  if (!nxt) {
-    showToast('مفيش نتيجة يوتيوب تانية');
-    return;
-  }
-  playYouTubeTrack(nxt.track, state.ytQueue.list, nxt.index);
-}
+/* ---------- paste link (YouTube + SoundCloud widget panel) ---------- */
 
 function openSoundCloudLink(url) {
   const panel = $('#scPanel');
@@ -1570,127 +1265,70 @@ function openSoundCloudLink(url) {
     open.hidden = false;
   }
   if (player && player.playing) player.pause();
-  if (ytController && state.yt.status === 'playing') ytController.pause();
   if (scController) scController.mount(url);
   fetchSoundCloudMeta(url).then((meta) => {
     if (!meta) return;
     if (titleEl) titleEl.textContent = meta.title || 'أغنية ساوند كلاود';
     if (authorEl) authorEl.textContent = meta.author ? `على SoundCloud · ${meta.author}` : 'على SoundCloud';
     const thumb = safeUrl(meta.thumbnail);
-    if (thumbEl) {
-      thumbEl.innerHTML = thumb
-        ? `<img src="${esc(thumb)}" alt="" loading="lazy">`
-        : `<div class="art art-ph">${icons.cloud}</div>`;
-    }
+    if (thumbEl) thumbEl.innerHTML = thumb ? `<img src="${esc(thumb)}" alt="" loading="lazy">` : `<div class="art art-ph">${icons.note}</div>`;
   });
 }
 
-function initPlayPanels() {
-  const ytMount = $('#ytMount');
-  if (ytMount) {
-    ytController = new YouTubePlayerController({
-      mountEl: ytMount,
-      toggleBtn: $('#ytToggle'),
-      onPlay: () => {
-        if (player && player.playing) player.pause();
-        if (scController && state.sc.status === 'playing') scController.pause();
-      },
-      onState: (st) => {
-        state.yt.status = st;
-        const btn = $('#ytToggle');
-        if (btn) {
-          btn.innerHTML = st === 'playing' ? icons.pause : icons.play;
-          btn.setAttribute('aria-label', st === 'playing' ? 'إيقاف يوتيوب' : 'تشغيل يوتيوب');
-        }
-        const hint = $('#ytHint');
-        if (hint) {
-          hint.textContent =
-            st === 'playing'
-              ? 'شغّال من مشغل يوتيوب الرسمي'
-              : st === 'loading'
-                ? 'جاري تجهيز المشغل…'
-                : '';
-        }
-      },
-      onError: (code) => {
-        const msg = friendlyYouTubeError(code);
-        const hint = $('#ytHint');
-        if (hint) hint.textContent = msg;
-        showToast(msg);
-        const nextBtn = $('#ytNextBtn');
-        if (nextBtn) nextBtn.hidden = !findNextYouTube(state.ytQueue.list, state.ytQueue.index);
-      },
-    });
-  }
-
+function initSoundCloudPanel() {
   const scFrame = $('#scFrame');
-  if (scFrame) {
-    scController = new SoundCloudWidgetController({
-      frame: scFrame,
-      metaEl: $('#scMeta'),
-      toggleBtn: $('#scToggle'),
-      onPlay: () => {
-        if (player && player.playing) player.pause();
-        if (ytController && state.yt.status === 'playing') ytController.pause();
-      },
-      onState: (st) => {
-        state.sc.status = st;
-        const btn = $('#scToggle');
-        if (btn) {
-          btn.innerHTML = st === 'playing' ? icons.pause : icons.play;
-          btn.setAttribute('aria-label', st === 'playing' ? 'إيقاف ساوند كلاود' : 'تشغيل ساوند كلاود');
-        }
-        const hint = $('#scHint');
-        if (hint) {
-          hint.textContent =
-            st === 'playing'
-              ? 'شغّال من مشغل SoundCloud الرسمي'
-              : st === 'loading'
-                ? 'جاري تجهيز المشغل…'
-                : st === 'error'
-                  ? 'تعذّر تشغيل الرابط ده، جرّب رابط تاني'
-                  : '';
-        }
-      },
-    });
-  }
+  if (!scFrame) return;
+  scController = new SoundCloudWidgetController({
+    frame: scFrame,
+    toggleBtn: $('#scToggle'),
+    onPlay: () => {
+      if (player && player.playing) player.pause();
+    },
+    onState: (st) => {
+      state.sc.status = st;
+      const btn = $('#scToggle');
+      if (btn) btn.innerHTML = st === 'playing' ? icons.pause : icons.play;
+      const hint = $('#scHint');
+      if (hint) {
+        hint.textContent = st === 'playing' ? 'شغّال من مشغل SoundCloud الرسمي' : st === 'loading' ? 'جاري تجهيز المشغل…' : st === 'error' ? 'تعذّر تشغيل الرابط ده، جرّب رابط تاني' : '';
+      }
+    },
+  });
 
   const linkForm = $('#linkForm');
-  if (linkForm) {
-    linkForm.addEventListener('submit', (e) => {
-      e.preventDefault();
-      const input = $('#linkInput');
-      const url = input ? input.value.trim() : '';
-      const errEl = $('#linkError');
-      if (!url) return;
-      const parsed = parseYouTubeUrl(url);
-      if (parsed) {
-        if (errEl) errEl.hidden = true;
-        const ytTrack = {
-          id: `yt:${parsed.videoId || parsed.listId}`,
-          source: 'youtube',
-          title: parsed.kind === 'playlist' ? 'قائمة يوتيوب' : 'فيديو يوتيوب',
-          artist: 'يوتيوب',
-          artwork: null,
-          duration: 0,
-          streamable: true,
-          youtube: { videoId: parsed.videoId, listId: parsed.listId, kind: parsed.kind, watchUrl: parsed.watchUrl },
-        };
-        player.playList([ytTrack], 0);
-        return;
-      }
-      if (isValidSoundCloudUrl(url)) {
-        if (errEl) errEl.hidden = true;
-        openSoundCloudLink(url);
-        return;
-      }
-      if (errEl) {
-        errEl.textContent = 'الصق رابط يوتيوب أو ساوند كلاود صحيح';
-        errEl.hidden = false;
-      }
-    });
-  }
-  preloadYouTubeApi();
+  if (!linkForm) return;
+  linkForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const input = $('#linkInput');
+    const url = input ? input.value.trim() : '';
+    const errEl = $('#linkError');
+    if (!url) return;
+    const parsed = parseYouTubeUrl(url);
+    if (parsed) {
+      if (errEl) errEl.hidden = true;
+      const ytTrack = {
+        id: `yt:${parsed.videoId || parsed.listId}`,
+        source: 'youtube',
+        title: parsed.kind === 'playlist' ? 'قائمة يوتيوب' : 'فيديو يوتيوب',
+        artist: 'يوتيوب',
+        artwork: null,
+        duration: 0,
+        streamable: true,
+        youtube: { videoId: parsed.videoId, listId: parsed.listId, kind: parsed.kind, watchUrl: parsed.watchUrl },
+      };
+      player.playList([ytTrack], 0);
+      return;
+    }
+    if (isValidSoundCloudUrl(url)) {
+      if (errEl) errEl.hidden = true;
+      openSoundCloudLink(url);
+      return;
+    }
+    if (errEl) {
+      errEl.textContent = 'الصق رابط يوتيوب أو ساوند كلاود صحيح';
+      errEl.hidden = false;
+    }
+  });
 }
 
 /* ---------- global actions ---------- */
@@ -1712,35 +1350,34 @@ function handleAction(el) {
       player.playList(list, index);
       break;
     }
-    case 'playlist': {
-      if (state.tab === 'search' && state.search.query) store.addRecentSearch(state.search.query);
+    case 'playlist':
       openPlaylist(el.dataset.id);
       break;
-    }
-    case 'artist': {
-      if (state.tab === 'search' && state.search.query) store.addRecentSearch(state.search.query);
-      openArtist(el.dataset.id);
+    case 'fav-artist':
+      openFavArtist(el.dataset.id);
       break;
-    }
-    case 'archive': {
-      if (state.tab === 'search' && state.search.query) store.addRecentSearch(state.search.query);
-      openArchive(el.dataset.id);
+    case 'fav-like':
+      toggleFavArtist(el.dataset.id);
       break;
-    }
-    case 'itunes-album': {
-      if (state.tab === 'search' && state.search.query) store.addRecentSearch(state.search.query);
-      openItunesAlbum(el.dataset.id);
+    case 'open-onboard':
+      showArtistOnboarding();
       break;
-    }
-    case 'open-arabic':
-      openArabic();
+    case 'onboard-like':
+      toggleOnboardLike(el.dataset.id);
       break;
-    case 'retry-arabic': {
-      state.home.arabic = { tracks: [], radio: [], archive: [], sc: [] };
-      if (state.page && state.page.type === 'arabic') renderArabicPage();
-      loadHome(true);
+    case 'onboard-done':
+      state.favArtists.done = true;
+      artists.saveArtistPrefs(state.favArtists);
+      $('#artistOnboard').hidden = true;
+      if (state.tab === 'home' && !state.page) renderHome();
+      loadLikedArtistSongs(true);
       break;
-    }
+    case 'quran-cat':
+      openQuranCat(el.dataset.id);
+      break;
+    case 'quran-radio':
+      player.playList([QURAN_RADIO], 0);
+      break;
     case 'like': {
       const track = findTrack(el.dataset.id);
       if (track) toggleLike(track);
@@ -1811,11 +1448,6 @@ function handleAction(el) {
       player.playList(liked, 0);
       break;
     }
-    case 'play-trending':
-      if (state.home.tracks.length) player.playList(state.home.tracks, 0);
-      else if (state.home.status === 'idle' || state.home.status === 'loading') showToast('لسه بجيب الأغاني…');
-      else loadHome(true);
-      break;
     case 'play-list': {
       const list = listRegistry.get(el.dataset.list);
       if (list && list.length) player.playList(list, 0);
@@ -1857,11 +1489,9 @@ function handleAction(el) {
       store.clearRecentSearches();
       renderSearchIdle();
       break;
-    case 'search-term': {
-      const q = el.dataset.q || '';
-      submitSearchTerm(q);
+    case 'search-term':
+      submitSearchTerm(el.dataset.q || '');
       break;
-    }
     case 'search-source': {
       const src = el.dataset.source;
       if (src === 'all' || src === 'soundcloud' || src === 'youtube') {
@@ -1888,19 +1518,6 @@ function handleAction(el) {
       }
       break;
     }
-    case 'yt-next':
-      playNextYouTube();
-      break;
-    case 'close-yt-panel': {
-      if (ytController) {
-        ytController.pause();
-        ytController.destroyPlayer();
-      }
-      const p = $('#ytPanel');
-      if (p) p.hidden = true;
-      state.yt.status = 'idle';
-      break;
-    }
     case 'close-sc-panel': {
       if (scController) scController.pause();
       const fr = $('#scFrame');
@@ -1911,15 +1528,8 @@ function handleAction(el) {
       break;
     }
     case 'sc-toggle': {
-      if (!scController.toggle()) {
+      if (!scController || !scController.toggle()) {
         const hint = $('#scHint');
-        if (hint) hint.textContent = 'استخدم أزرار المشغل نفسه للتشغيل';
-      }
-      break;
-    }
-    case 'yt-toggle': {
-      if (!ytController || !ytController.toggle()) {
-        const hint = $('#ytHint');
         if (hint) hint.textContent = 'استخدم أزرار المشغل نفسه للتشغيل';
       }
       break;
@@ -2007,26 +1617,27 @@ function bindGlobalEvents() {
     updateScrub();
   });
 
-  // swiping down from the sheet's top edge closes it
   const npTop = $('.np-top');
   let touchStartY = null;
-  npTop.addEventListener(
-    'touchstart',
-    (e) => {
-      touchStartY = e.touches[0].clientY;
-    },
-    { passive: true },
-  );
-  npTop.addEventListener(
-    'touchend',
-    (e) => {
-      if (touchStartY == null) return;
-      const dy = e.changedTouches[0].clientY - touchStartY;
-      touchStartY = null;
-      if (dy > 70) closeNowPlaying();
-    },
-    { passive: true },
-  );
+  if (npTop) {
+    npTop.addEventListener(
+      'touchstart',
+      (e) => {
+        touchStartY = e.touches[0].clientY;
+      },
+      { passive: true },
+    );
+    npTop.addEventListener(
+      'touchend',
+      (e) => {
+        if (touchStartY == null) return;
+        const dy = e.changedTouches[0].clientY - touchStartY;
+        touchStartY = null;
+        if (dy > 70) closeNowPlaying();
+      },
+      { passive: true },
+    );
+  }
 
   const backdrop = $('#sheetBackdrop');
   backdrop.addEventListener('click', (e) => {
@@ -2042,12 +1653,6 @@ function bindGlobalEvents() {
       switchTab((st && st.tab) || state.tab, { push: false });
     }
   });
-
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && state.tab === 'home' && state.home.status === 'error') {
-      // no automatic retry storm; user can tap retry
-    }
-  });
 }
 
 function bindPlayerEvents() {
@@ -2055,7 +1660,6 @@ function bindPlayerEvents() {
     updateMini();
     updateNowPlaying(e.detail);
     if (scController && state.sc.status === 'playing') scController.pause();
-    if (ytController && state.yt.status === 'playing') ytController.pause();
   });
   player.addEventListener('state', () => {
     updatePlayButtons();
@@ -2073,20 +1677,39 @@ function bindPlayerEvents() {
 
 /* ---------- init ---------- */
 
+function injectUiStyles() {
+  if (document.getElementById('shofy-ui-extra')) return;
+  const link = document.createElement('link');
+  link.id = 'shofy-ui-extra';
+  link.rel = 'stylesheet';
+  link.href = './js/ui-extra.css';
+  document.head.appendChild(link);
+}
+
 function init() {
   $$('[data-icon]').forEach((el) => {
     el.innerHTML = icons[el.dataset.icon] || '';
   });
+  if (!document.getElementById('artistOnboard')) {
+    const ob = document.createElement('div');
+    ob.id = 'artistOnboard';
+    ob.className = 'onboard';
+    ob.hidden = true;
+    document.body.appendChild(ob);
+  }
+  injectUiStyles();
   debouncer = new Debouncer(350);
   player = new Player($('#audio'));
   document.documentElement.dataset.theme = settings.theme;
   player.setQuality(settings.quality);
   bindPlayerEvents();
-  initPlayPanels();
+  initSoundCloudPanel();
   bindGlobalEvents();
+  preloadYouTubeApi();
   history.replaceState({ tab: 'home' }, '');
   switchTab('home', { push: false });
   loadHome();
+  if (!state.favArtists.done) showArtistOnboarding();
 
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
