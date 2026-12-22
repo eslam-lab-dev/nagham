@@ -14,6 +14,7 @@ import {
 } from './core.js';
 import { streamCandidates, ensureNodes } from './audius.js';
 import { youtubeEmbedSrc, preloadYouTubeApi, friendlyYouTubeError } from './youtube.js';
+import { fetchYouTubeAudioStream } from './youtube-stream.js';
 
 const AUDIUS_HOST = 'https://api.audius.co';
 const HLS_CDN = 'https://cdn.jsdelivr.net/npm/hls.js@1/dist/hls.min.js';
@@ -61,6 +62,7 @@ export class Player extends EventTarget {
     this._yt = null;
     this._ytTimer = null;
     this.quality = 'balanced';
+    this.ytQuality = 'data';
     this._bindScMessages();
 
     audio.preload = 'metadata';
@@ -76,6 +78,10 @@ export class Player extends EventTarget {
 
   setQuality(quality) {
     this.quality = quality || 'balanced';
+  }
+
+  setYouTubeQuality(quality) {
+    this.ytQuality = quality === 'balanced' || quality === 'high' ? quality : 'data';
   }
 
   _destroyHls() {
@@ -206,7 +212,7 @@ export class Player extends EventTarget {
       this._loadSoundCloudWidget(track, autoplay, token);
       return;
     }
-    // YouTube plays AUDIO only: an offscreen official YouTube iframe, never shown.
+    // YouTube plays AUDIO only: audio-only stream in the audio engine, iframe fallback.
     if (track.source === 'youtube' && track.youtube) {
       this._loadYouTubeAudio(track, autoplay, token);
       return;
@@ -424,7 +430,7 @@ export class Player extends EventTarget {
     }
   }
 
-  /* ---------- YouTube audio-only engine (offscreen official iframe) ---------- */
+  /* ---------- YouTube audio-only engine (offscreen official iframe fallback) ---------- */
 
   _ensureYtFrame() {
     if (this._ytFrame) return this._ytFrame;
@@ -525,7 +531,8 @@ export class Player extends EventTarget {
     this._onTrackFailed();
   }
 
-  _loadYouTubeAudio(track, autoplay, token) {
+  // Last-resort fallback: the official offscreen YouTube iframe (streams video too).
+  _loadYouTubeAudioIframe(track, autoplay, token) {
     this._destroyHls();
     this._stopScWidget();
     try {
@@ -612,6 +619,56 @@ export class Player extends EventTarget {
     this._updateMediaSession(track);
     this.emit('track', track);
     this.emit('state');
+  }
+
+  // Primary YouTube path: audio-only stream (Invidious/Piped) in the <video id=audio>
+  // engine — no video, no ads, background playback + Media Session. If no audio
+  // stream resolves, falls back to the offscreen official iframe.
+  _loadYouTubeAudio(track, autoplay, token) {
+    this._destroyHls();
+    this._stopScWidget();
+    this._stopYouTubeEngine();
+    try {
+      this.audio.pause();
+    } catch {
+      /* noop */
+    }
+    const yt = track.youtube || {};
+    const videoId = yt.videoId || '';
+    if (!videoId) {
+      // Playlist links have no single video id: use the iframe fallback.
+      this._loadYouTubeAudioIframe(track, autoplay, token);
+      return;
+    }
+    const a = this.audio;
+    // Re-arm the media element inside the tap gesture so iOS starts it once the
+    // audio URL resolves asynchronously.
+    try {
+      a.src = SILENT_WAV;
+      const p = a.play();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch {
+      /* noop */
+    }
+    this.candidates = [];
+    this.candidateIndex = 0;
+    this.isBuffering = true;
+    this._updateMediaSession(track);
+    this.emit('track', track);
+    this.emit('state');
+    fetchYouTubeAudioStream(videoId, { quality: this.ytQuality || 'data' })
+      .then((stream) => {
+        if (token !== this._loadToken) return;
+        if (!stream || !stream.url) throw new Error('no_stream');
+        this.candidates = [stream.url];
+        this.candidateIndex = 0;
+        this._playResolved(stream.url, autoplay, token);
+      })
+      .catch(() => {
+        if (token !== this._loadToken) return;
+        // No audio-only stream: fall back to the official embed.
+        this._loadYouTubeAudioIframe(track, autoplay, token);
+      });
   }
 
   _isHlsUrl(url) {
