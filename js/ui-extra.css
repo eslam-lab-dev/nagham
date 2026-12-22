@@ -1,0 +1,36 @@
+.onboard { position: fixed; inset: 0; z-index: 60; display: flex; align-items: stretch; justify-content: center; background: rgba(5,4,12,.78); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); overflow-y: auto; padding: 16px 12px calc(24px + env(safe-area-inset-bottom)); }
+.onboard[hidden] { display: none; }
+.ob-sheet { width: 100%; max-width: 520px; border-radius: 28px; padding: 18px 14px 16px; display: flex; flex-direction: column; gap: 14px; margin: auto 0; background: rgba(20,16,32,.86); border: 1px solid rgba(255,255,255,.12); }
+.ob-head h2 { font-size: 21px; margin: 0 0 4px; }
+.ob-head p { margin: 0; font-size: 13px; opacity: .72; line-height: 1.6; }
+.ob-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px 8px; }
+.ob-card { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.ob-art { position: relative; width: 100%; aspect-ratio: 1; border-radius: 50%; overflow: hidden; border: 2px solid rgba(255,255,255,.14); background: #14101f; padding: 0; cursor: pointer; transition: transform .15s ease, border-color .15s ease; }
+.ob-art:active { transform: scale(.96); }
+.ob-art img, .ob-art .art { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; display: flex; align-items: center; justify-content: center; }
+.ob-check { position: absolute; left: 2px; bottom: 2px; width: 24px; height: 24px; border-radius: 50%; background: rgba(10,8,18,.82); display: flex; align-items: center; justify-content: center; color: #fff; }
+.ob-check svg { width: 14px; height: 14px; }
+.ob-card.is-liked .ob-art { border-color: #22c55e; box-shadow: 0 0 0 3px rgba(34,197,94,.22); }
+.ob-card.is-liked .ob-check { background: #22c55e; color: #04140a; }
+.ob-name { font-size: 12px; text-align: center; line-height: 1.3; opacity: .92; }
+.ob-foot { display: flex; justify-content: center; }
+.ob-foot .btn-primary { min-width: 160px; }
+.favcard { flex: 0 0 auto; width: 96px; display: flex; flex-direction: column; align-items: center; gap: 6px; background: none; border: 0; color: inherit; padding: 0; cursor: pointer; }
+.favcard-art { position: relative; width: 88px; height: 88px; border-radius: 50%; overflow: hidden; background: #14101f; border: 2px solid rgba(255,255,255,.12); display: block; }
+.favcard-art img, .favcard-art .art { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; display: flex; align-items: center; justify-content: center; }
+.favcard.is-liked .favcard-art { border-color: #22c55e; box-shadow: 0 6px 18px rgba(34,197,94,.25); }
+.favcard-heart { position: absolute; left: 3px; bottom: 3px; width: 22px; height: 22px; border-radius: 50%; background: #22c55e; color: #04140a; display: flex; align-items: center; justify-content: center; }
+.favcard-heart svg { width: 13px; height: 13px; }
+.favcard-name { font-size: 12px; text-align: center; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 92px; }
+.qgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.qcard { display: flex; align-items: center; gap: 8px; padding: 12px 10px; border-radius: 18px; background: rgba(255,255,255,.06); border: 1px solid rgba(255,255,255,.1); color: inherit; text-align: right; cursor: pointer; }
+.qcard-ic { width: 32px; height: 32px; border-radius: 12px; background: rgba(34,197,94,.16); color: #4ade80; display: flex; align-items: center; justify-content: center; flex: 0 0 auto; }
+.qcard-ic svg { width: 17px; height: 17px; }
+.qcard-text { display: flex; flex-direction: column; min-width: 0; }
+.qcard-title { font-size: 13px; font-weight: 600; }
+.qcard-sub { font-size: 11px; opacity: .62; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qradio { margin-top: 10px; }
+.quran-cover { display: flex; align-items: center; justify-content: center; color: #4ade80; background: radial-gradient(circle at 30% 30%, rgba(34,197,94,.28), rgba(10,8,18,.9)); }
+.quran-cover svg { width: 64px; height: 64px; }
+.page-cover img.art { width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
+.btn-glass.is-on { border-color: rgba(34,197,94,.5); color: #4ade80; }
