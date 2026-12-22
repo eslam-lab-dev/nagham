@@ -1,6 +1,6 @@
 // sw.js — SHO-fy service worker: offline app shell, network-first for API.
 
-const VERSION = 'nagham-v11';
+const VERSION = 'nagham-v12';
 const SHELL = [
   './',
   './index.html',
