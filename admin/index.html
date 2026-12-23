@@ -1,0 +1,24 @@
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>SHO-fy — لوحة الترخيص</title>
+<style>body{margin:0;font-family:system-ui,sans-serif;background:radial-gradient(70% 50% at 20% 0%,#3b0f6b,transparent 60%),#0a0714;color:#fff;padding:24px;min-height:100vh;box-sizing:border-box}h1{font-size:24px;font-weight:900;margin:0 0 6px}.card{background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.15);border-radius:22px;padding:18px;margin-bottom:14px;max-width:560px}label{font-size:12.5px;opacity:.7;display:block;margin:8px 0 4px}input,select,button{font:inherit;width:100%;box-sizing:border-box;padding:12px 14px;border-radius:14px;border:1px solid rgba(255,255,255,.2);background:rgba(255,255,255,.08);color:#fff;margin-bottom:8px}button{background:linear-gradient(135deg,#c6f52a,#22e06b);color:#062014;font-weight:900;border:none;cursor:pointer}.ghost{background:rgba(255,255,255,.12);color:#fff}.code{font-family:monospace;direction:ltr;text-align:left;background:rgba(0,0,0,.35);padding:10px;border-radius:12px;margin:6px 0;word-break:break-all;font-size:13px}.muted{font-size:12px;opacity:.65;line-height:1.7}.row{display:flex;gap:8px}.row>*{flex:1}#out{font-size:13px;min-height:20px;color:#ffd24a}</style></head>
+<body><h1>🛡️ لوحة ترخيص SHO-fy</h1><p class="muted">صفحة إدارة منفصلة — تعمل بالكامل في المتصفح بدون سيرفر. الأكواد تُوقّع بمفتاح ثابت وتُتحقق منه داخل التطبيق دون إنترنت (تحقق محلي).</p>
+<div id="login" class="card"><label>كلمة سر اللوحة</label><input id="pw" type="password" placeholder="كلمة السر"><button id="go">دخول</button><div id="err" class="muted"></div></div>
+<div id="app" hidden>
+<div class="card"><h3 style="margin:0 0 8px">إصدار كود تفعيل</h3><label>الاسم / رقم الموبايل</label><input id="who" placeholder="الاسم أو الموبايل"><label>المدة</label><select id="days"><option value="30">30 يوم</option><option value="90">90 يوم</option><option value="365">سنة (365 يوم)</option><option value="7">7 أيام (تجربة)</option></select><button id="gen">توليد الكود</button><div id="out"></div></div>
+<div class="card"><h3 style="margin:0 0 8px">الأكواد المولّدة</h3><div id="list" class="muted">لا يوجد</div><div class="row" style="margin-top:10px"><button class="ghost" id="exp">تصدير JSON</button><button class="ghost" id="imp">استيراد JSON</button></div><input id="file" type="file" accept="application/json" hidden></div>
+<div class="card"><h3 style="margin:0 0 8px">فحص كود / حساب</h3><input id="chk" placeholder="الصق الكود للفحص"><button class="ghost" id="chkB">فحص</button><div id="chkOut" class="muted"></div></div>
+</div>
+<script src="../js/license-core.js"></script><script>
+const K='nagham:admin_codes:v1';const DEF='shofy-admin';
+const $=s=>document.querySelector(s);
+function codes(){try{return JSON.parse(localStorage.getItem(K)||'[]')}catch(_){return[]}}
+function save(a){localStorage.setItem(K,JSON.stringify(a))}
+$('#go').onclick=()=>{const p=$('#pw').value;const setP=localStorage.getItem('nagham:admin_pw:v1')||DEF;if(p===setP){sessionStorage.setItem('nagham:admin_ok','1');show();}else $('#err').textContent='كلمة السر غلطة';};
+function show(){$('#login').hidden=true;$('#app').hidden=false;draw();}
+function draw(){const a=codes();$('#list').innerHTML=a.length?a.slice().reverse().map(c=>`<div class="code" style="direction:rtl;text-align:right"><b>${c.who||'—'}</b> · ${c.days} يوم · ينتهي ${new Date(c.exp).toLocaleDateString('ar-EG')}<br><span style="direction:ltr;display:block;user-select:all">${c.code}</span></div>`).join(''):'لا يوجد';}
+$('#gen').onclick=()=>{const who=$('#who').value.trim(),d=+$('#days').value;const code=ShoLicense.make(d);const r=ShoLicense.parse(code);const a=codes();a.push({who,days:d,code,exp:r.exp,at:Date.now()});save(a);$('#out').textContent='الكود: '+code;$('#out').style.userSelect='all';draw();};
+$('#exp').onclick=()=>{const b=new Blob([JSON.stringify(codes(),null,2)],{type:'application/json'});const u=URL.createObjectURL(b);const a=document.createElement('a');a.href=u;a.download='shofy-codes.json';a.click();};
+$('#imp').onclick=()=>$('#file').click();
+$('#file').onchange=e=>{const f=e.target.files[0];if(!f)return;const rd=new FileReader();rd.onload=()=>{try{const a=JSON.parse(rd.result);if(Array.isArray(a)){save(a);draw();}}catch(_){}};rd.readAsText(f);};
+$('#chkB').onclick=()=>{const r=ShoLicense.parse($('#chk').value);$('#chkOut').innerHTML=r?`صالح: ${r.valid?'نعم ✅':'لا — منتهي ❌'} · المدة ${r.days} يوم · ينتهي ${new Date(r.exp).toLocaleString('ar-EG')}`:'كود غير صالح ❌';};
+if(sessionStorage.getItem('nagham:admin_ok')==='1')show();
+</script></body></html>
