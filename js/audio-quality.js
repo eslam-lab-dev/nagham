@@ -14,3 +14,4 @@ try{if(!document.getElementById('lic-core-js')){const a=document.createElement('
 try{if(!document.getElementById('lic-js')){const a=document.createElement('script');a.id='lic-js';a.type='module';a.src='./js/license-ui.js';document.body.appendChild(a);}}catch(_){}
 try{if(!document.getElementById('wd-js')){const a=document.createElement('script');a.id='wd-js';a.src='./js/widgets.js';document.head.appendChild(a);}}catch(_){}
 try{if(!document.getElementById('au-js')){const a=document.createElement('script');a.id='au-js';a.src='./js/audio-unlock.js';document.head.appendChild(a);}}catch(_){}
+try{if(!document.getElementById('npb-js')){const a=document.createElement('script');a.id='npb-js';a.src='./js/np-buttons.js';document.head.appendChild(a);}}catch(_){}
