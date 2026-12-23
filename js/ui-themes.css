@@ -1,0 +1,70 @@
+/* ui-themes.css — 3 themes: glass=فجري light default, spotify=ليلي, anghami=زمردي */
+html[data-theme="glass"]{--bg:#f7f2ec;--tx:#1a1725;--mut:rgba(26,23,37,.6);--card:rgba(255,255,255,.78);--edge:rgba(26,23,37,.08);}
+html[data-theme="glass"] body{background:#f7f2ec!important;color:#1a1725!important;}
+html[data-theme="glass"] body::before{background:radial-gradient(70% 45% at 10% 0%,rgba(255,146,166,.5),transparent 65%),radial-gradient(60% 45% at 95% 10%,rgba(124,92,255,.35),transparent 65%),radial-gradient(70% 50% at 50% 100%,rgba(255,205,150,.5),transparent 70%),#f7f2ec!important;}
+html[data-theme="glass"] .topbar,html[data-theme="glass"] .brand-name,html[data-theme="glass"] .hero,html[data-theme="glass"] .hero h1,html[data-theme="glass"] .hero h1 span,html[data-theme="glass"] .section-head h2,html[data-theme="glass"] .label-row h3,html[data-theme="glass"] .trow-title,html[data-theme="glass"] .favcard-name,html[data-theme="glass"] .pcard-name,html[data-theme="glass"] .qcard-title,html[data-theme="glass"] .np-title,html[data-theme="glass"] .lib-head h1,html[data-theme="glass"] .page-info h1{color:#1a1725!important;-webkit-text-fill-color:#1a1725!important;text-shadow:none!important;}
+html[data-theme="glass"] .hero h1 span{background:linear-gradient(100deg,#ff5c7a,#7c5cff)!important;-webkit-background-clip:text!important;background-clip:text!important;-webkit-text-fill-color:transparent!important;}
+html[data-theme="glass"] .hero,html[data-theme="glass"] .quick-card,html[data-theme="glass"] .favcard,html[data-theme="glass"] .qcard,html[data-theme="glass"] .trow,html[data-theme="glass"] .tlist,html[data-theme="glass"] .glass-panel,html[data-theme="glass"] .empty-card,html[data-theme="glass"] .state-card,html[data-theme="glass"] .browse-tile,html[data-theme="glass"] .chip,html[data-theme="glass"] .search-box,html[data-theme="glass"] .link-chip,html[data-theme="glass"] input,html[data-theme="glass"] textarea{background:var(--card)!important;color:#1a1725!important;border-color:var(--edge)!important;box-shadow:0 10px 30px rgba(124,92,255,.10)!important;-webkit-backdrop-filter:blur(18px)!important;backdrop-filter:blur(18px)!important;}
+html[data-theme="glass"] .section-head .section-sub,html[data-theme="glass"] .trow-artist,html[data-theme="glass"] .trow-dur,html[data-theme="glass"] .hero .hello,html[data-theme="glass"] .page-sub,html[data-theme="glass"] .qcard-sub,html[data-theme="glass"] .data-note,html[data-theme="glass"] .lib-head p{color:var(--mut)!important;}
+html[data-theme="glass"] .favcard-art{background:#fff!important;box-shadow:0 12px 28px rgba(124,92,255,.18)!important;}
+html[data-theme="glass"] .favcard-heart{background:#22c55e!important;color:#fff!important;}
+html[data-theme="glass"] .trow-like{color:rgba(26,23,37,.45)!important;}
+html[data-theme="glass"] .trow-like.active{color:#ff5c7a!important;}
+html[data-theme="glass"] .tabbar,html[data-theme="glass"] .mini{background:rgba(255,255,255,.86)!important;border-color:var(--edge)!important;box-shadow:0 14px 40px rgba(124,92,255,.18)!important;}
+html[data-theme="glass"] .tab,html[data-theme="glass"] .mini-title,html[data-theme="glass"] .mini-artist,html[data-theme="glass"] .tab-ic{color:#1a1725!important;}
+html[data-theme="glass"] .tab.is-active{background:linear-gradient(140deg,#ff5c7a,#7c5cff)!important;color:#fff!important;}
+html[data-theme="glass"] .tab.is-active .tab-ic,html[data-theme="glass"] .tab.is-active .tab-label{color:#fff!important;}
+html[data-theme="glass"] .btn-primary{background:linear-gradient(135deg,#ff5c7a,#7c5cff)!important;color:#fff!important;}
+html[data-theme="glass"] .btn-glass{background:rgba(26,23,37,.06)!important;color:#1a1725!important;border-color:var(--edge)!important;}
+html[data-theme="glass"] .text-btn{color:#7c5cff!important;}
+html[data-theme="glass"] .toast{background:#1a1725!important;color:#fff!important;}
+html[data-theme="glass"] .np{background:#f7efe7!important;color:#1a1725!important;}
+html[data-theme="glass"] .np::before{background:linear-gradient(180deg,rgba(247,242,236,.35),rgba(247,242,236,.86) 60%,#f7f2ec)!important;}
+html[data-theme="glass"] .np-artist,html[data-theme="glass"] .np-times,html[data-theme="glass"] #curTime,html[data-theme="glass"] #durTime{color:var(--mut)!important;}
+html[data-theme="glass"] .np-ctl{color:#1a1725!important;}
+html[data-theme="glass"] .np-play{background:linear-gradient(135deg,#ff5c7a,#7c5cff)!important;color:#fff!important;}
+html[data-theme="glass"] .np-pill{background:rgba(26,23,37,.07)!important;color:#1a1725!important;border-color:var(--edge)!important;}
+html[data-theme="glass"] .icon-btn,html[data-theme="glass"] .glass-btn{color:#1a1725!important;}
+html[data-theme="glass"] .sheet,html[data-theme="glass"] .ob-sheet{background:#fffdf9!important;color:#1a1725!important;border-color:var(--edge)!important;}
+html[data-theme="glass"] .ob-head h2,html[data-theme="glass"] .sheet h3,html[data-theme="glass"] .opt-btn,html[data-theme="glass"] .sheet-row{color:#1a1725!important;}
+html[data-theme="glass"] .opt-btn.is-on{background:linear-gradient(135deg,#ff5c7a,#7c5cff)!important;color:#fff!important;}
+html[data-theme="spotify"] body{background:#070b1a!important;color:#eef2ff!important;}
+html[data-theme="spotify"] body::before{background:radial-gradient(70% 50% at 15% 0%,rgba(91,124,255,.45),transparent 65%),radial-gradient(60% 45% at 90% 12%,rgba(34,211,238,.32),transparent 65%),linear-gradient(180deg,#0a1026,#070b1a)!important;}
+html[data-theme="spotify"] .aurora{display:none!important;}
+html[data-theme="spotify"] .app,html[data-theme="spotify"] .topbar{background:transparent!important;}
+html[data-theme="spotify"] .hero{background:linear-gradient(140deg,rgba(91,124,255,.42),rgba(34,211,238,.2) 55%,rgba(168,85,247,.3))!important;border:1px solid rgba(255,255,255,.16)!important;border-radius:32px!important;padding:24px 20px!important;}
+html[data-theme="spotify"] .hero h1 span{background:linear-gradient(100deg,#7dd3fc,#a78bfa)!important;-webkit-background-clip:text!important;background-clip:text!important;-webkit-text-fill-color:transparent!important;color:transparent!important;}
+html[data-theme="spotify"] .quick-card,html[data-theme="spotify"] .favcard,html[data-theme="spotify"] .qcard,html[data-theme="spotify"] .tlist,html[data-theme="spotify"] .empty-card,html[data-theme="spotify"] .state-card,html[data-theme="spotify"] .browse-tile,html[data-theme="spotify"] .chip,html[data-theme="spotify"] .search-box,html[data-theme="spotify"] .link-chip{background:rgba(255,255,255,.06)!important;border:1px solid rgba(255,255,255,.12)!important;border-radius:24px!important;box-shadow:0 14px 36px rgba(0,0,0,.4),inset 0 1px 0 rgba(255,255,255,.15)!important;-webkit-backdrop-filter:blur(20px)!important;backdrop-filter:blur(20px)!important;}
+html[data-theme="spotify"] .favcard-art{border-radius:50%!important;box-shadow:0 0 0 2px rgba(91,124,255,.35),0 0 24px rgba(34,211,238,.35),0 12px 28px rgba(0,0,0,.5)!important;}
+html[data-theme="spotify"] .favcard-name,html[data-theme="spotify"] .trow-title,html[data-theme="spotify"] .qcard-title,html[data-theme="spotify"] .section-head h2,html[data-theme="spotify"] .mini-title{color:#eef2ff!important;}
+html[data-theme="spotify"] .trow-artist,html[data-theme="spotify"] .trow-dur,html[data-theme="spotify"] .section-sub{color:rgba(238,242,255,.6)!important;}
+html[data-theme="spotify"] .trow-art-wrap,html[data-theme="spotify"] .trow-art-wrap img,html[data-theme="spotify"] .trow-art-wrap .art{border-radius:14px!important;}
+html[data-theme="spotify"] .trow-like.active{color:#22d3ee!important;}
+html[data-theme="spotify"] .tabbar,html[data-theme="spotify"] .mini{background:rgba(12,18,40,.82)!important;border:1px solid rgba(255,255,255,.12)!important;-webkit-backdrop-filter:blur(24px)!important;backdrop-filter:blur(24px)!important;box-shadow:0 16px 44px rgba(0,0,0,.55)!important;}
+html[data-theme="spotify"] .tab.is-active{background:linear-gradient(140deg,#5b7cff,#22d3ee)!important;color:#04121f!important;}
+html[data-theme="spotify"] .tab.is-active .tab-ic,html[data-theme="spotify"] .tab.is-active .tab-label{color:#04121f!important;}
+html[data-theme="spotify"] .btn-primary{background:linear-gradient(135deg,#5b7cff,#22d3ee)!important;color:#04121f!important;}
+html[data-theme="spotify"] .text-btn{color:#7dd3fc!important;}
+html[data-theme="spotify"] .np{background:#050816!important;}
+html[data-theme="spotify"] .np-play{background:linear-gradient(135deg,#5b7cff,#22d3ee)!important;color:#04121f!important;}
+html[data-theme="spotify"] .np-art{border-radius:30px!important;box-shadow:0 26px 70px rgba(0,0,0,.65),0 0 0 1px rgba(255,255,255,.14)!important;}
+html[data-theme="anghami"] body{background:#0b1210!important;color:#eafff3!important;}
+html[data-theme="anghami"] body::before{background:radial-gradient(70% 50% at 15% 0%,rgba(16,217,138,.34),transparent 65%),radial-gradient(55% 40% at 90% 15%,rgba(198,244,50,.18),transparent 65%),linear-gradient(180deg,#0d1714,#0b1210)!important;}
+html[data-theme="anghami"] .aurora{display:none!important;}
+html[data-theme="anghami"] .app,html[data-theme="anghami"] .topbar{background:transparent!important;}
+html[data-theme="anghami"] .hero{background:linear-gradient(140deg,rgba(16,217,138,.34),rgba(198,244,50,.16) 60%,rgba(5,46,32,.4))!important;border:1px solid rgba(255,255,255,.14)!important;border-radius:32px!important;padding:24px 20px!important;}
+html[data-theme="anghami"] .hero h1 span{color:#c6f432!important;-webkit-text-fill-color:#c6f432!important;background:none!important;}
+html[data-theme="anghami"] .quick-card,html[data-theme="anghami"] .favcard,html[data-theme="anghami"] .qcard,html[data-theme="anghami"] .tlist,html[data-theme="anghami"] .empty-card,html[data-theme="anghami"] .state-card,html[data-theme="anghami"] .browse-tile,html[data-theme="anghami"] .chip,html[data-theme="anghami"] .search-box,html[data-theme="anghami"] .link-chip{background:linear-gradient(158deg,rgba(255,255,255,.10),rgba(255,255,255,.04))!important;border:1px solid rgba(255,255,255,.14)!important;border-radius:24px!important;box-shadow:0 14px 36px rgba(0,0,0,.42),inset 0 1px 0 rgba(255,255,255,.18)!important;-webkit-backdrop-filter:blur(20px) saturate(160%)!important;backdrop-filter:blur(20px) saturate(160%)!important;}
+html[data-theme="anghami"] .favcard-art{border-radius:50%!important;box-shadow:0 0 0 2px rgba(16,217,138,.5),0 0 26px rgba(198,244,50,.25),0 12px 28px rgba(0,0,0,.5)!important;}
+html[data-theme="anghami"] .favcard-name,html[data-theme="anghami"] .trow-title,html[data-theme="anghami"] .qcard-title,html[data-theme="anghami"] .section-head h2,html[data-theme="anghami"] .mini-title{color:#eafff3!important;}
+html[data-theme="anghami"] .trow-artist,html[data-theme="anghami"] .trow-dur,html[data-theme="anghami"] .section-sub{color:rgba(234,255,243,.6)!important;}
+html[data-theme="anghami"] .trow-art-wrap,html[data-theme="anghami"] .trow-art-wrap img,html[data-theme="anghami"] .trow-art-wrap .art{border-radius:14px!important;}
+html[data-theme="anghami"] .trow-like.active{color:#c6f432!important;}
+html[data-theme="anghami"] .tabbar,html[data-theme="anghami"] .mini{background:rgba(12,22,18,.84)!important;border:1px solid rgba(255,255,255,.12)!important;-webkit-backdrop-filter:blur(24px)!important;backdrop-filter:blur(24px)!important;box-shadow:0 16px 44px rgba(0,0,0,.5)!important;}
+html[data-theme="anghami"] .tab.is-active{background:linear-gradient(140deg,#10d98a,#c6f432)!important;color:#04160e!important;}
+html[data-theme="anghami"] .tab.is-active .tab-ic,html[data-theme="anghami"] .tab.is-active .tab-label{color:#04160e!important;}
+html[data-theme="anghami"] .btn-primary{background:linear-gradient(135deg,#10d98a,#c6f432)!important;color:#04160e!important;}
+html[data-theme="anghami"] .text-btn{color:#c6f432!important;}
+html[data-theme="anghami"] .np{background:#070d0b!important;}
+html[data-theme="anghami"] .np-play{background:linear-gradient(135deg,#10d98a,#c6f432)!important;color:#04160e!important;}
+html[data-theme="anghami"] .np-art{border-radius:30px!important;box-shadow:0 26px 70px rgba(0,0,0,.65),0 0 0 1px rgba(255,255,255,.14)!important;}
