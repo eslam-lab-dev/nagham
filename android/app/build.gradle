@@ -27,16 +27,17 @@ dependencies {
     implementation 'androidx.appcompat:appcompat:1.7.0'
     implementation 'androidx.webkit:webkit:1.12.1'
 }
-// Build Rust core and copy .so into jniLibs
 
 tasks.register('cargoBuild') {
     doLast {
         def ndk = System.getenv('ANDROID_NDK_HOME') ?: System.getenv('ANDROID_NDK_ROOT')
         if (!ndk) { throw new GradleException('ANDROID_NDK_HOME not set') }
-        exec {
-            workingDir file('../rust-core')
-            commandLine 'bash', '-c', "cargo ndk -t arm64-v8a -t armeabi-v7a -t x86_64 -o ../android/app/src/main/jniLibs build --release"
-        }
+        def dir = file('../rust-core')
+        def pb = new ProcessBuilder('bash', '-c', 'cargo ndk -t arm64-v8a -t armeabi-v7a -o ../android/app/src/main/jniLibs build --release')
+        pb.directory(dir)
+        pb.inheritIO()
+        def code = pb.start().waitFor()
+        if (code != 0) { throw new GradleException('cargo ndk failed: ' + code) }
     }
 }
 preBuild.dependsOn cargoBuild

@@ -12,12 +12,15 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "17" }
       - uses: dtolnay/rust-toolchain@stable
-        with: { targets: "aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android" }
+        with: { targets: "aarch64-linux-android,armv7-linux-androideabi" }
       - run: cargo install cargo-ndk --locked
       - uses: android-actions/setup-android@v3
       - run: sdkmanager "ndk;27.0.12077973" "platforms;android-35" "build-tools;35.0.0"
       - run: echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/27.0.12077973" >> $GITHUB_ENV
       - uses: gradle/actions/setup-gradle@v4
-      - run: cd android && gradle wrapper --gradle-version 8.9 && ./gradlew assembleDebug --no-daemon
+        with: { gradle-version: "8.9" }
+      - run: cd android && gradle assembleDebug --no-daemon
       - uses: actions/upload-artifact@v4
-        with: { name: sho-fy-android-apk, path: android/app/build/outputs/apk/debug/app-debug.apk }
+        with:
+          name: sho-fy-android-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
