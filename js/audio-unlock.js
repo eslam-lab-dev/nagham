@@ -8,7 +8,8 @@
   function unlock(){
     try{
       if(unlocked)return;
-      A.muted=true;A.src=silent;const p=A.play();if(p&&p.then)p.then(()=>{A.pause();A.currentTime=0;A.muted=false;unlocked=true;}).catch(()=>{A.muted=false;});
+      if(A.src&&A.src.indexOf('data:audio')!==0)return;
+      A.muted=true;A.src=silent;const p=A.play();if(p&&p.then)p.then(()=>{if(A.src===silent||A.src.indexOf('data:audio')===0){A.pause();A.currentTime=0;}A.muted=false;unlocked=true;}).catch(()=>{A.muted=false;});
     }catch(_){}
   }
   ['pointerdown','touchstart','click','keydown'].forEach(ev=>document.addEventListener(ev,unlock,{capture:true,passive:true,once:true}));
@@ -25,6 +26,8 @@
       if(this===A&&r&&r.catch)r.catch(()=>{try{if(this.paused&&!document.hidden){setTimeout(()=>{opPlay.call(this).catch(()=>{});},350);}}catch(_){}});
       return r;
     };
+    let retryT=null;
+    A.addEventListener('pause',()=>{try{if(!A.src||A.src.indexOf('data:audio')===0)return;if(document.hidden)return;if(window.__shoUserPaused)return;if(A.currentTime<8&&!A.ended){clearTimeout(retryT);retryT=setTimeout(()=>{try{if(A.paused&&!window.__shoUserPaused){const pr=opPlay.call(A);if(pr&&pr.catch)pr.catch(()=>{setTimeout(()=>{try{if(A.paused&&!window.__shoUserPaused)opPlay.call(A).catch(()=>{});}catch(_){}},500);});}}catch(_){}},120);}}catch(_){}});
   }
   document.addEventListener('visibilitychange',()=>{
     try{
