@@ -1,5 +1,5 @@
 // sw.js
-const VERSION = 'nagham-v31';
+const VERSION = 'nagham-v32';
 const SHELL = ['./','./index.html','./styles.css','./styles-extra.css','./styles-v2.css','./js/ui-extra.css','./js/ui-bg.css','./js/ui-fresh.css','./js/ui-redesign.css','./js/ui-themes.css','./js/ui-search.css','./js/ui-glass.css','./js/search-ui.js','./js/fixes.js','./app.js','./js/core.js','./js/catalog.js','./js/store.js','./js/player.js','./js/youtube.js','./js/youtube-search.js','./js/youtube-stream.js','./js/artists.js','./js/icons.js','./manifest.webmanifest','./icons/favicon.ico','./icons/favicon-32.png','./icons/logo-mark.png','./icons/icon-192.png','./icons/icon-512.png','./icons/icon-maskable-512.png','./icons/apple-touch-icon.png'];
 self.addEventListener('install',(e)=>{e.waitUntil(caches.open(VERSION).then((c)=>c.addAll(SHELL)).then(()=>self.skipWaiting()));});
 self.addEventListener('activate',(e)=>{e.waitUntil(caches.keys().then((k)=>Promise.all(k.filter((x)=>x!==VERSION).map((x)=>caches.delete(x)))).then(()=>self.clients.claim()));});
