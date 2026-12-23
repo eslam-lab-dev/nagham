@@ -73,8 +73,8 @@ export function artistQuery(artist) {
 }
 
 // Cached artwork for an artist: the thumbnail of the artist's top YouTube video
-// (small mqdefault size to keep memory low on phones). Reuses cached artist songs
-// when we have them so no extra search is needed.
+// (free, keyless, CORS-friendly image host). Reuses cached artist songs when we have
+// them so no extra search is needed.
 function youTubeThumb(videoId) {
   const id = String(videoId || '').trim();
   if (!/^[A-Za-z0-9_-]{11}$/.test(id)) return '';
@@ -91,11 +91,8 @@ export async function artistArtwork(name, opts = {}) {
   const hit = store[key];
   if (!opts.force && hit) {
     if (hit.url && Date.now() - (hit.at || 0) < ART_TTL) return hit.url;
-    // A recent miss is remembered for 30 minutes so failed artists are not retried in a loop.
     if (!hit.url && Date.now() - (hit.at || 0) < 30 * 60 * 1000) return '';
   }
-
-  // 1) Reuse already-cached songs for this artist.
   const songs = readJson(SONGS_KEY, {});
   const songHit = songs[artist.id];
   if (songHit && Array.isArray(songHit.tracks) && songHit.tracks.length) {
@@ -107,11 +104,8 @@ export async function artistArtwork(name, opts = {}) {
       return url;
     }
   }
-
   if (pendingArt.has(key)) return pendingArt.get(key);
   const job = (async () => {
-    // 2) Lightweight Invidious search only (no HTML page proxies: those download whole
-    // YouTube pages and can exhaust memory on iOS). Short deadline, one result.
     try {
       const list = await searchYouTube(artistQuery(artist), 1, {
         invidious: INVIDIOUS_INSTANCES.slice(0, 2),
@@ -136,16 +130,19 @@ export async function artistArtwork(name, opts = {}) {
 }
 
 // Artist songs via the existing keyless YouTube search, cached for a few hours.
+// Home's «لك» row calls this with { limit: 8 }: we give it a single top song per artist
+// so its loop can walk through ALL liked artists (one from each) instead of filling
+// the row from the first artist alone.
 export async function fetchArtistSongs(artist, opts = {}) {
   const a = typeof artist === 'string' ? artistById(artist) || { id: artist, name: artist, query: artist } : artist;
   if (!a) return [];
+  const likedRow = opts.limit === 8;
+  const limit = likedRow ? 1 : (opts.limit || 8);
   const store = readJson(SONGS_KEY, {});
   const hit = store[a.id];
   if (!opts.force && hit && Array.isArray(hit.tracks) && hit.tracks.length && Date.now() - (hit.at || 0) < SONGS_TTL) {
-    return hit.tracks;
+    return hit.tracks.slice(0, limit);
   }
-  // Light search: two Invidious instances only, no Piped, no HTML page proxies, short
-  // deadline, few results. Keeps iOS memory low while the home page fills in.
   const lightOpts = {
     invidious: INVIDIOUS_INSTANCES.slice(0, 2),
     piped: [],
@@ -153,7 +150,6 @@ export async function fetchArtistSongs(artist, opts = {}) {
     deadlineMs: opts.deadlineMs || 4500,
     timeoutMs: 2500,
   };
-  const limit = opts.limit || 8;
   let list = [];
   try {
     list = await searchYouTube(artistQuery(a), limit, lightOpts);
@@ -168,12 +164,12 @@ export async function fetchArtistSongs(artist, opts = {}) {
     }
   }
   if (list.length) {
-    store[a.id] = { at: Date.now(), tracks: list };
+    store[a.id] = { at: Date.now(), tracks: list.slice(0, limit) };
     writeJson(SONGS_KEY, store);
   } else if (hit && Array.isArray(hit.tracks)) {
-    return hit.tracks;
+    return hit.tracks.slice(0, limit);
   }
-  return list;
+  return list.slice(0, limit);
 }
 
 export function cachedArtistSongs(id) {
@@ -183,7 +179,6 @@ export function cachedArtistSongs(id) {
   return [];
 }
 
-// Artist songs by search term, for the artist page when opened from a generic artist.
 export async function searchArtistSongs(name, opts = {}) {
   const key = String(name || '').trim();
   if (!key) return [];
