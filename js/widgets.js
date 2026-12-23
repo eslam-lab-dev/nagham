@@ -25,8 +25,23 @@
      +(arts.length?'<div class="fy-chips">'+arts.slice(0,12).map(x=>'<button class="fy-chip" data-q="'+esc(x)+'">'+esc(x)+'</button>').join('')+'</div>':'')
      +'<div class="fy-head">سجل استماعك</div>'
      +(sorted.length?sorted.slice(0,20).map(x=>'<button class="fy-row" data-vid="'+esc(x.vid||'')+'" data-t="'+esc(x.title||'')+'">'+(x.art?'<img src="'+esc(x.art)+'" alt="">':'')+'<span class="fy-tx"><b>'+esc(x.title||'')+'</b><i>'+esc(x.artist||'يوتيوب')+'</i></span></button>').join(''):'<p class="fy-empty">لسه مسمعتش حاجة — شغّل أغنية من البحث وهتلاقيها هنا.</p>');
-    v.querySelectorAll('.fy-chip').forEach(b=>b.addEventListener('click',()=>{const s=document.querySelector('.tabbar .tab[data-tab="search"]');if(s)s.click();setTimeout(()=>{const i=document.getElementById('searchInput');if(i){i.value=b.dataset.q;i.dispatchEvent(new Event('input',{bubbles:true}));}},120);}));
-    v.querySelectorAll('.fy-row').forEach(b=>b.addEventListener('click',()=>{const t=b.dataset.t;const s=document.querySelector('.tabbar .tab[data-tab="search"]');if(s)s.click();setTimeout(()=>{const i=document.getElementById('searchInput');if(i&&t){i.value=t;i.dispatchEvent(new Event('input',{bubbles:true}));}},120);}));
+    v.querySelectorAll('.fy-chip').forEach(b=>b.addEventListener('click',()=>openArtist(b.dataset.q)));
+    v.querySelectorAll('.fy-row').forEach(b=>b.addEventListener('click',()=>{const vid=b.dataset.vid;if(vid&&window.__shoPlayTrack)window.__shoPlayTrack(vid);}));
+  }
+  const INV=['https://inv.nadeko.net','https://yewtu.be','https://invidious.nerdvpn.de','https://iv.melmac.space'];
+  const vcache={};
+  async function inv(path){for(const h of INV){try{const c=new AbortController();const t=setTimeout(()=>c.abort(),6000);const r=await fetch(h+path,{signal:c.signal});clearTimeout(t);if(r.ok)return await r.json();}catch(_){}}return null;}
+  async function openArtist(name){
+    const v=document.getElementById('view-foryou');if(!v)return;
+    v.innerHTML='<div class="fy-hero"><h1>'+esc(name)+'</h1><p>جاري تحميل قناة الفنان...</p></div>';
+    let ch=vcache[name];
+    if(!ch){const sr=await inv('/api/v1/search?q='+encodeURIComponent(name)+'&type=channel');const it=sr&&Array.isArray(sr)?sr.find(x=>x.type==='channel'||x.authorId):null;ch=it?{id:it.authorId,name:it.author||name,art:(it.authorThumbnails&&it.authorThumbnails[0]&&it.authorThumbnails[0].url)||''}:null;if(ch)vcache[name]=ch;}
+    if(!ch){v.innerHTML='<div class="fy-hero"><button class="fy-chip" id="fyBack">‹ رجوع</button><h1>'+esc(name)+'</h1><p>مش لاقي قناة الفنان دلوقتي، جرّب تاني.</p></div>';const bk=document.getElementById('fyBack');if(bk)bk.onclick=renderForyou;return;}
+    const data=await inv('/api/v1/channels/'+encodeURIComponent(ch.id)+'/videos?page=1');
+    const list=(data&&(data.videos||data))||[];
+    v.innerHTML='<div class="fy-hero"><button class="fy-chip" id="fyBack">‹ رجوع</button><h1>'+esc(ch.name)+'</h1><p>'+list.length+' أغنية من القناة الرسمية</p></div><div class="fy-head">أغاني الفنان</div>'+list.slice(0,45).map(x=>'<button class="fy-row" data-vid="'+esc(x.videoId||'')+'">'+(x.videoThumbnails&&x.videoThumbnails[0]?'<img src="'+esc(x.videoThumbnails[0].url)+'" alt="">':'')+'<span class="fy-tx"><b>'+esc(x.title||'')+'</b><i>'+esc(ch.name)+'</i></span></button>').join('');
+    const bk=document.getElementById('fyBack');if(bk)bk.onclick=renderForyou;
+    v.querySelectorAll('.fy-row').forEach(b=>b.addEventListener('click',()=>{const vid=b.dataset.vid;if(vid&&window.__shoPlayTrack)window.__shoPlayTrack(vid);}));
   }
   function showForyou(){
     cssAdd();
