@@ -39,8 +39,8 @@
     const bar=document.querySelector('.tabbar');if(!bar||bar.querySelector('[data-tab="foryou"]'))return;
     const t=document.createElement('button');t.className='tab';t.dataset.tab='foryou';
     t.innerHTML='<span class="tab-ic">✨</span><span class="tab-label">خصيصًا لك</span>';
-    const lib=bar.querySelector('[data-tab="library"]');
-    if(lib)bar.insertBefore(t,lib);else bar.appendChild(t);
+    const home=bar.querySelector('[data-tab="home"]');
+    if(home&&home.nextSibling)bar.insertBefore(t,home.nextSibling);else if(home)bar.appendChild(t);else bar.insertBefore(t,bar.firstChild);
     t.addEventListener('click',e=>{e.stopPropagation();e.preventDefault();[...bar.querySelectorAll('.tab')].forEach(x=>x.classList.toggle('is-active',x===t));showForyou();},true);
     bar.addEventListener('click',e=>{const o=e.target.closest&&e.target.closest('.tab');if(o&&o!==t){const v=document.getElementById('view-foryou');if(v){v.hidden=true;v.style.display='none';}}},false);
   }
