@@ -1,0 +1,26 @@
+/* extra themes + remove sparkle button */
+#settingsBtn{display:none!important;pointer-events:none!important;}
+html[data-theme="royal"]{--bg:#120a24;--tx:#f3ecff;--mut:rgba(243,236,255,.65);--card:rgba(255,255,255,.07);--edge:rgba(190,160,255,.22);--acc1:#8b5cf6;--acc2:#e879f9;}
+html[data-theme="royal"] body{background:#120a24!important;color:#f3ecff!important;}
+html[data-theme="royal"] body::before{background:radial-gradient(70% 45% at 15% 0%,rgba(139,92,246,.55),transparent 65%),radial-gradient(60% 45% at 90% 15%,rgba(232,121,249,.4),transparent 65%),radial-gradient(70% 50% at 50% 100%,rgba(76,29,149,.6),transparent 70%),#120a24!important;}
+html[data-theme="royal"] .tabbar,html[data-theme="royal"] .mini{background:linear-gradient(180deg,rgba(120,80,220,.5),rgba(30,14,60,.55) 55%,rgba(90,50,180,.45))!important;border-color:rgba(210,180,255,.35)!important;}
+html[data-theme="neon"]{--bg:#16040f;--tx:#fff0f7;--mut:rgba(255,240,247,.65);--acc1:#ff2d95;--acc2:#ff7ad9;}
+html[data-theme="neon"] body{background:#16040f!important;color:#fff0f7!important;}
+html[data-theme="neon"] body::before{background:radial-gradient(70% 45% at 12% 0%,rgba(255,45,149,.55),transparent 65%),radial-gradient(60% 45% at 92% 12%,rgba(255,122,217,.35),transparent 65%),radial-gradient(70% 50% at 50% 100%,rgba(120,0,80,.55),transparent 70%),#16040f!important;}
+html[data-theme="neon"] .tabbar,html[data-theme="neon"] .mini{background:linear-gradient(180deg,rgba(200,40,120,.5),rgba(40,8,28,.55) 55%,rgba(160,30,100,.45))!important;border-color:rgba(255,160,220,.4)!important;}
+html[data-theme="sky"]{--bg:#061826;--tx:#ecf9ff;--mut:rgba(236,249,255,.65);--acc1:#22d3ee;--acc2:#60a5fa;}
+html[data-theme="sky"] body{background:#061826!important;color:#ecf9ff!important;}
+html[data-theme="sky"] body::before{background:radial-gradient(70% 45% at 10% 0%,rgba(34,211,238,.5),transparent 65%),radial-gradient(60% 45% at 92% 12%,rgba(96,165,250,.4),transparent 65%),radial-gradient(70% 50% at 50% 100%,rgba(8,60,100,.6),transparent 70%),#061826!important;}
+html[data-theme="sky"] .tabbar,html[data-theme="sky"] .mini{background:linear-gradient(180deg,rgba(30,120,170,.5),rgba(4,22,40,.55) 55%,rgba(20,90,140,.45))!important;border-color:rgba(150,225,255,.35)!important;}
+html[data-theme="sunset"]{--bg:#1c0b05;--tx:#fff4ea;--mut:rgba(255,244,234,.65);--acc1:#fb923c;--acc2:#f43f5e;}
+html[data-theme="sunset"] body{background:#1c0b05!important;color:#fff4ea!important;}
+html[data-theme="sunset"] body::before{background:radial-gradient(70% 45% at 12% 0%,rgba(251,146,60,.55),transparent 65%),radial-gradient(60% 45% at 92% 12%,rgba(244,63,94,.4),transparent 65%),radial-gradient(70% 50% at 50% 100%,rgba(124,45,10,.6),transparent 70%),#1c0b05!important;}
+html[data-theme="sunset"] .tabbar,html[data-theme="sunset"] .mini{background:linear-gradient(180deg,rgba(180,90,30,.5),rgba(40,14,6,.55) 55%,rgba(140,50,20,.45))!important;border-color:rgba(255,190,130,.35)!important;}
+html[data-theme="ruby"]{--bg:#1a0508;--tx:#fff0f1;--mut:rgba(255,240,241,.65);--acc1:#ef4444;--acc2:#f87171;}
+html[data-theme="ruby"] body{background:#1a0508!important;color:#fff0f1!important;}
+html[data-theme="ruby"] body::before{background:radial-gradient(70% 45% at 12% 0%,rgba(239,68,68,.55),transparent 65%),radial-gradient(60% 45% at 92% 12%,rgba(248,113,113,.35),transparent 65%),radial-gradient(70% 50% at 50% 100%,rgba(90,10,20,.6),transparent 70%),#1a0508!important;}
+html[data-theme="ruby"] .tabbar,html[data-theme="ruby"] .mini{background:linear-gradient(180deg,rgba(170,40,45,.5),rgba(40,6,10,.55) 55%,rgba(130,20,30,.45))!important;border-color:rgba(255,160,160,.35)!important;}
+html[data-theme="mint"]{--bg:#041712;--tx:#eafff6;--mut:rgba(234,255,246,.65);--acc1:#2dd4bf;--acc2:#86efac;}
+html[data-theme="mint"] body{background:#041712!important;color:#eafff6!important;}
+html[data-theme="mint"] body::before{background:radial-gradient(70% 45% at 12% 0%,rgba(45,212,191,.5),transparent 65%),radial-gradient(60% 45% at 92% 12%,rgba(134,239,172,.35),transparent 65%),radial-gradient(70% 50% at 50% 100%,rgba(8,60,45,.6),transparent 70%),#041712!important;}
+html[data-theme="mint"] .tabbar,html[data-theme="mint"] .mini{background:linear-gradient(180deg,rgba(25,140,120,.5),rgba(4,22,17,.55) 55%,rgba(15,100,85,.45))!important;border-color:rgba(150,255,230,.35)!important;}
