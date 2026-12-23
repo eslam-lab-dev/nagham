@@ -1,3 +1,4 @@
+@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap');
 /* ui-search.css — Anghami-style search + lime accent */
 html[data-theme]{--lime:#c6f52a;}
 #view-search{background:#0a0a0a!important;color:#fff!important;}
@@ -33,3 +34,6 @@ html[data-theme]{--lime:#c6f52a;}
 .mini-progress span{background:var(--lime)!important;}
 .btn-primary{background:var(--lime)!important;color:#0a0a0a!important;}
 .trow-like.active{color:var(--lime)!important;}
+
+html,body,button,input,textarea,select,.tab,.trow,.section-head h2{font-family:'Cairo','SF Arabic',system-ui,-apple-system,'Segoe UI',sans-serif!important;}
+.num,time,.duration{font-variant-numeric:tabular-nums;}
