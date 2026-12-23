@@ -1,6 +1,6 @@
 (function(){
 const RP='nagham:recent_played:v1',RQ='nagham:recent_q:v1',SR='nagham:search_recent:v1';
-const srList=()=>{try{return JSON.parse(localStorage.getItem(SR)||'[]')}catch(_){return[]}};
+const srList=()=>{try{return JSON.parse(localStorage.getItem(SR)||'[]').filter(x=>x&&x.title&&(x.vid||x.art))}catch(_){return[]}};
 const srSave=a=>{try{localStorage.setItem(SR,JSON.stringify(a.slice(0,15)))}catch(_){}};
 const wp=()=>{try{return JSON.parse(localStorage.getItem(RP)||'[]')}catch(_){return[]}};
 const wq=()=>{try{return JSON.parse(localStorage.getItem(RQ)||'[]')}catch(_){return[]}};
@@ -18,7 +18,7 @@ sr.slice(0,10).forEach(p=>{rows.push(`<button class="aq-row" data-sr="${esc(p.ti
 const tr=['عمرو دياب','تامر حسني','تامر عاشور','بهاء سلطان','حمو المرشدي','رامي صبري','محمد منير','نانسي عجرم','شيرين'];
 box.innerHTML=`<div class="aq-head"><span>ترندينغ</span></div><div class="aq-chips">${tr.map(t=>`<button class="aq-chip" data-q="${t}">${t}</button>`).join('')}</div><div class="aq-head aq-recent"><span>أغاني بحثت عنها</span><button class="aq-clear">مسح</button></div><div class="aq-list">${rows.join('')||'<p class="aq-empty">لسه مفيش حاجة — ابحث وشغّل أغنية وهتلاقيها هنا</p>'}</div>`;
 box.querySelectorAll('[data-q]').forEach(b=>b.addEventListener('click',()=>{const v=b.dataset.q;inp.value=v;addQ(v);inp.dispatchEvent(new Event('input',{bubbles:true}));}));
-box.querySelectorAll('[data-sr]').forEach(b=>b.addEventListener('click',async()=>{const it=srList().find(x=>x.title===b.dataset.sr);if(!it||!it.vid)return;try{const m=await import('./youtube-stream.js');const st=await m.fetchYouTubeAudioStream(it.vid,{quality:'data',deadlineMs:6000,timeoutMs:2500});if(!st||!st.url)return;const au=document.getElementById('audio');au.src=st.url;au.play();try{navigator.mediaSession.metadata=new MediaMetadata({title:it.title,artist:it.artist||'',album:'SHO-fy',artwork:it.art?[{src:it.art}]:[]});}catch(_){}}catch(_){}}));
+box.querySelectorAll('[data-sr]').forEach(b=>b.addEventListener('click',async()=>{const it=srList().find(x=>x.title===b.dataset.sr);if(!it||!it.vid)return;if(window.__shoPlayTrack)return window.__shoPlayTrack(it.vid);try{const m=await import('./youtube-stream.js');const st=await m.fetchYouTubeAudioStream(it.vid,{quality:'data',deadlineMs:6000,timeoutMs:2500});if(!st||!st.url)return;const au=document.getElementById('audio');au.src=st.url;au.play();}catch(_){}}));
 const c=box.querySelector('.aq-clear');if(c)c.addEventListener('click',()=>{srSave([]);box.dataset.k='';paint();});
 }catch(_){}}
 let pt=null;new MutationObserver(()=>{if(pt)return;pt=setTimeout(()=>{pt=null;const inp=document.getElementById('searchInput');if(!inp)return;if(!inp.dataset.aq){inp.dataset.aq='1';inp.placeholder='أغاني، فنانين، كلمات، قوائم...';}if(!inp.value.trim())paint();},220);}).observe(document.body,{childList:true,subtree:true});
