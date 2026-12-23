@@ -8,11 +8,11 @@
 <div class="card"><h3 style="margin:0 0 8px">فحص كود / حساب</h3><input id="chk" placeholder="الصق الكود للفحص"><button class="ghost" id="chkB">فحص</button><div id="chkOut" class="muted"></div></div>
 </div>
 <script src="../js/license-core.js"></script><script>
-const K='nagham:admin_codes:v1';const DEF='shofy-admin';
+const K='nagham:admin_codes:v1';const DEF='Eslam7792#';
 const $=s=>document.querySelector(s);
 function codes(){try{return JSON.parse(localStorage.getItem(K)||'[]')}catch(_){return[]}}
 function save(a){localStorage.setItem(K,JSON.stringify(a))}
-$('#go').onclick=()=>{const p=$('#pw').value;const setP=localStorage.getItem('nagham:admin_pw:v1')||DEF;if(p===setP){sessionStorage.setItem('nagham:admin_ok','1');show();}else $('#err').textContent='كلمة السر غلطة';};
+$('#go').onclick=()=>{const p=$('#pw').value;let setP=localStorage.getItem('nagham:admin_pw:v1')||DEF;if(setP==='shofy-admin'){setP=DEF;localStorage.removeItem('nagham:admin_pw:v1');}if(p===setP){sessionStorage.setItem('nagham:admin_ok','1');show();}else $('#err').textContent='كلمة السر غلطة';};
 function show(){$('#login').hidden=true;$('#app').hidden=false;draw();}
 function draw(){const a=codes();$('#list').innerHTML=a.length?a.slice().reverse().map(c=>`<div class="code" style="direction:rtl;text-align:right"><b>${c.who||'—'}</b> · ${c.days} يوم · ينتهي ${new Date(c.exp).toLocaleDateString('ar-EG')}<br><span style="direction:ltr;display:block;user-select:all">${c.code}</span></div>`).join(''):'لا يوجد';}
 $('#gen').onclick=()=>{const who=$('#who').value.trim(),d=+$('#days').value;const code=ShoLicense.make(d);const r=ShoLicense.parse(code);const a=codes();a.push({who,days:d,code,exp:r.exp,at:Date.now()});save(a);$('#out').textContent='الكود: '+code;$('#out').style.userSelect='all';draw();};
