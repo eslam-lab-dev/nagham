@@ -37,3 +37,9 @@ html[data-theme]{--lime:#c6f52a;}
 
 html,body,button,input,textarea,select,.tab,.trow,.section-head h2{font-family:'Cairo','SF Arabic',system-ui,-apple-system,'Segoe UI',sans-serif!important;}
 .num,time,.duration{font-variant-numeric:tabular-nums;}
+
+/* v58: freeze recent-search list against any animation/jitter */
+#view-search #searchBody,#view-search #searchBody *{animation:none!important;transition:none!important;scroll-behavior:auto!important;}
+#view-search .aq-idle{min-height:420px;contain:layout style;}
+#view-search .aq-row{height:74px;max-height:74px;will-change:auto;transform:none!important;backface-visibility:hidden;}
+#view-search .aq-head{min-height:24px;}
